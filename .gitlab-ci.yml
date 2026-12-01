@@ -47,7 +47,10 @@ include:
     file: '/android-jni.yml'
 
   ################################## CONSOLES ################################
-  #
+  # Nintendo Switch 2
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/libounce-make.yml'
+
   #################################### MISC ##################################
   # Emscripten
   - project: 'libretro-infrastructure/ci-templates'
@@ -136,4 +139,11 @@ android-x86:
 libretro-build-emscripten:
   extends:
     - .libretro-emscripten-static-retroarch-master
+    - .core-defs
+
+################################### CONSOLES #################################
+# Nintendo Switch 2
+libretro-build-libounce-aarch64:
+  extends:
+    - .libretro-libounce-make-aarch64
     - .core-defs

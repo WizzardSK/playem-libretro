@@ -41,7 +41,9 @@ SOURCES_C := \
 LIBS := -lm
 fpic :=
 SHARED :=
+ifneq ($(platform), libounce)
 LDFLAGS :=
+endif
 
 # The core is dlopened next to a frontend that has symbols of its own; without
 # this the dynamic linker can bind our calls to the frontend's copies.
@@ -89,6 +91,20 @@ else ifeq ($(platform), emscripten)
 	TARGET := $(TARGET_NAME)_libretro_emscripten.bc
 	STATIC_LINKING = 1
 
+# ── Nintendo Switch 2 (libounce) ─────────────────────────────
+else ifeq ($(platform), libounce)
+	# Switch 2: a shared object turned into an NRO by elf2nro
+	include $(DEVKITPRO)/libounce/switch2_cpu.mk
+	override CC := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc
+	TARGET := $(TARGET_NAME)_libretro_libounce.nro
+	TARGET_ELF := $(TARGET:.nro=.elf)
+	fpic := $(SWITCH2_CPU) -mtp=soft -fPIC -ftls-model=initial-exec
+	CFLAGS += -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -I$(DEVKITPRO)/libounce/include
+	# switch2vars.sh with OUNCE_SHARED=1 (the buildbot) has the specs in LDFLAGS
+	# already; given twice, the linker script is an error
+	SHARED := -shared $(if $(findstring switch_shared.specs,$(LDFLAGS)),,-specs=$(DEVKITPRO)/libounce/switch_shared.specs)
+	SHARED += -Wl,-soname,$(TARGET) $(LINK_VERSION_SCRIPT) -L$(DEVKITPRO)/portlibs/switch2/lib/shared
+
 # ── Windows (MinGW) ──────────────────────────────────────────
 else
 	TARGET := $(TARGET_NAME)_libretro.dll
@@ -111,7 +127,13 @@ ifeq ($(STATIC_LINKING), 1)
 $(TARGET): $(OBJECTS)
 	$(AR) rcs $@ $(OBJECTS)
 else
-$(TARGET): $(OBJECTS)
+TARGET_ELF ?= $(TARGET)
+ifeq ($(platform), libounce)
+$(TARGET): $(TARGET_ELF)
+	$(DEVKITPRO)/tools/bin/elf2nro $< $@
+endif
+
+$(TARGET_ELF): $(OBJECTS)
 	$(CC) $(fpic) $(SHARED) $(LDFLAGS) -o $@ $(OBJECTS) $(LIBS)
 endif
 
@@ -119,6 +141,6 @@ endif
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f $(OBJECTS) $(TARGET)
+	rm -f $(OBJECTS) $(TARGET) $(TARGET_ELF)
 
 .PHONY: all clean

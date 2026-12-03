@@ -78,7 +78,16 @@ impl DiscPlayer {
     }
 
     pub fn load_path(&mut self, path: &std::path::Path) -> Result<(), LoadError> {
-        let disc = DiscImage::from_path(path)?;
+        self.load_path_in(path, &crate::content::HostFiles)
+    }
+
+    /// [`DiscPlayer::load_path`], reading the disc's files through `files`.
+    pub fn load_path_in(
+        &mut self,
+        path: &std::path::Path,
+        files: &dyn crate::content::FileSource,
+    ) -> Result<(), LoadError> {
+        let disc = DiscImage::from_path_in(path, files)?;
         self.identity.disc_crc = disc.crc;
         self.identity.disc_sectors = disc.total_sectors;
         self.disc = Some(disc);

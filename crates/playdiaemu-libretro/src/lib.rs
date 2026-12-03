@@ -9,6 +9,7 @@ mod callbacks;
 mod constants;
 mod logger;
 mod types;
+mod vfs;
 
 use playdiaemu_core::player::DiscPlayer;
 use std::sync::Mutex;

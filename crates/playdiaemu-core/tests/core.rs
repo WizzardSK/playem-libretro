@@ -2,7 +2,10 @@
 
 use playdiaemu_core::content::{DiscImage, RAW_SECTOR};
 use playdiaemu_core::state::{crc32, decode_state, encode_state, ContentIdentity};
+use playdiaemu_core::{FileSource, ReadSeek};
+use std::collections::HashMap;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn disc_size_rejects_odd() {
@@ -86,6 +89,52 @@ fn disc_loads_single_image_zip() {
     assert_eq!(d.kind, playdiaemu_core::DiscKind::SingleRaw);
     assert_eq!(d.total_sectors, 2);
     assert_eq!(d.single.as_ref().unwrap().data, raw);
+}
+
+/// Files that exist only in memory, as a frontend's VFS would serve them.
+struct MemoryFiles(HashMap<PathBuf, Vec<u8>>);
+
+impl FileSource for MemoryFiles {
+    fn open(&self, path: &Path) -> std::io::Result<Box<dyn ReadSeek>> {
+        let data = self
+            .0
+            .get(path)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        Ok(Box::new(std::io::Cursor::new(data.clone())))
+    }
+}
+
+#[test]
+fn disc_loads_cue_and_zip_through_a_file_source() {
+    let dir = Path::new("content://storage/Playdia");
+    let cue = "FILE \"game (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE \"game (Track 2).bin\" BINARY\n  TRACK 02 MODE2/2352\n    INDEX 01 00:00:00\n";
+    let mut files = HashMap::new();
+    files.insert(dir.join("game.cue"), cue.as_bytes().to_vec());
+    files.insert(dir.join("game (Track 1).bin"), vec![0u8; RAW_SECTOR]);
+    files.insert(dir.join("game (Track 2).bin"), vec![0u8; RAW_SECTOR * 3]);
+
+    let mut zip_data = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut zip_data);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("disc.bin", opts).unwrap();
+        zip.write_all(&[0xA5u8; RAW_SECTOR * 2]).unwrap();
+        zip.finish().unwrap();
+    }
+    files.insert(dir.join("single.zip"), zip_data.into_inner());
+    let files = MemoryFiles(files);
+
+    let d = DiscImage::from_path_in(&dir.join("game.cue"), &files).unwrap();
+    assert_eq!(d.kind, playdiaemu_core::DiscKind::CueMultiTrack);
+    assert_eq!(d.total_sectors, 4);
+
+    let d = DiscImage::from_path_in(&dir.join("single.zip"), &files).unwrap();
+    assert_eq!(d.kind, playdiaemu_core::DiscKind::SingleRaw);
+    assert_eq!(d.total_sectors, 2);
+
+    // Not in the source: the host file system is not consulted.
+    assert!(DiscImage::from_path_in(&dir.join("other.cue"), &files).is_err());
 }
 
 #[test]

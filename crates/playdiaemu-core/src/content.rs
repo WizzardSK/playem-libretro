@@ -2,9 +2,39 @@
 
 use crate::state::crc32;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
+
+/// A file opened for reading by a [`FileSource`].
+pub trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// Where disc files are read from. The standalone player uses the host file
+/// system; a libretro frontend can supply its own (Android storage access
+/// framework `content://` paths are only readable through the frontend's VFS).
+pub trait FileSource {
+    fn open(&self, path: &Path) -> std::io::Result<Box<dyn ReadSeek>>;
+
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        let mut data = Vec::new();
+        self.open(path)?.read_to_end(&mut data)?;
+        Ok(data)
+    }
+}
+
+/// The host file system.
+pub struct HostFiles;
+
+impl FileSource for HostFiles {
+    fn open(&self, path: &Path) -> std::io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(File::open(path)?))
+    }
+
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+}
 
 pub const RAW_SECTOR: usize = 2352;
 pub const COOKED_SECTOR: usize = 2048;
@@ -99,28 +129,31 @@ impl DiscImage {
 
     /// Load `.cue` (+ sibling `.bin`), `.zip` (CUE/BIN inside), or raw/cooked image.
     pub fn from_path(path: &Path) -> Result<Self, LoadError> {
+        Self::from_path_in(path, &HostFiles)
+    }
+
+    /// [`DiscImage::from_path`], reading every file through `files`.
+    pub fn from_path_in(path: &Path, files: &dyn FileSource) -> Result<Self, LoadError> {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
         match ext.as_str() {
-            "cue" => Self::from_cue(path),
-            "zip" => Self::from_zip(path),
-            "iso" | "bin" | "img" => {
-                let data = std::fs::read(path)?;
-                Self::from_bytes(data)
-            }
-            _ => {
-                // Try as raw image anyway.
-                let data = std::fs::read(path)?;
-                Self::from_bytes(data)
-            }
+            "cue" => Self::from_cue_in(path, files),
+            "zip" => Self::from_zip_in(path, files),
+            // .iso / .bin / .img, and anything else tried as a raw image.
+            _ => Self::from_bytes(files.read(path)?),
         }
     }
 
     pub fn from_cue(cue_path: &Path) -> Result<Self, LoadError> {
-        let text = std::fs::read_to_string(cue_path)?;
+        Self::from_cue_in(cue_path, &HostFiles)
+    }
+
+    fn from_cue_in(cue_path: &Path, files: &dyn FileSource) -> Result<Self, LoadError> {
+        let text = String::from_utf8(files.read(cue_path)?)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let base = cue_path.parent().unwrap_or(Path::new("."));
         let mut tracks: Vec<Track> = Vec::new();
         for CueFileRef {
@@ -130,14 +163,18 @@ impl DiscImage {
         } in parse_cue_file_refs(&text)?
         {
             let path = base.join(&file_name);
-            tracks.push(Self::load_track_file(number, path, mode2)?);
+            tracks.push(Self::load_track_file(number, path, mode2, files)?);
         }
         Self::finish_cue(cue_path.to_path_buf(), tracks)
     }
 
     /// Load a Redump-style ZIP containing a `.cue` + track bins, or a lone image.
     pub fn from_zip(path: &Path) -> Result<Self, LoadError> {
-        let file = File::open(path)?;
+        Self::from_zip_in(path, &HostFiles)
+    }
+
+    fn from_zip_in(path: &Path, files: &dyn FileSource) -> Result<Self, LoadError> {
+        let file = files.open(path)?;
         let mut archive = zip::ZipArchive::new(file)
             .map_err(|e| LoadError::Zip(format!("{}: {e}", path.display())))?;
 
@@ -197,11 +234,19 @@ impl DiscImage {
         })
     }
 
-    fn load_track_file(number: u8, path: PathBuf, mode2: bool) -> Result<Track, LoadError> {
-        if !path.exists() {
-            return Err(LoadError::MissingBin(path.display().to_string()));
-        }
-        let data = std::fs::read(&path)?;
+    fn load_track_file(
+        number: u8,
+        path: PathBuf,
+        mode2: bool,
+        files: &dyn FileSource,
+    ) -> Result<Track, LoadError> {
+        let data = match files.read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(LoadError::MissingBin(path.display().to_string()))
+            }
+            Err(e) => return Err(e.into()),
+        };
         Self::track_from_bytes(number, path, data, mode2)
     }
 
@@ -401,7 +446,10 @@ fn base_name(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
-fn read_zip_entry(archive: &mut zip::ZipArchive<File>, name: &str) -> Result<Vec<u8>, LoadError> {
+fn read_zip_entry<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    name: &str,
+) -> Result<Vec<u8>, LoadError> {
     let mut file = archive
         .by_name(name)
         .map_err(|e| LoadError::Zip(format!("entry {name}: {e}")))?;

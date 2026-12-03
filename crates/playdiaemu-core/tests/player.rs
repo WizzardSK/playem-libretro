@@ -160,6 +160,30 @@ fn interactive_jump_uses_disc_lba_and_discards_prefetch() {
 }
 
 #[test]
+fn f2_64_moves_on_by_itself_to_the_default_slot() {
+    let mut player = DiscPlayer::new();
+    player.disc = Some(interactive_disc(0x64));
+    assert_eq!(player.run_frame(), PlayerStop::Ok);
+    assert!(!player.is_waiting_for_input());
+    // Nothing held: destinations[0] (S=4 F=6 -> LBA 180), track_index 170.
+    assert_eq!(player.track_index, 170);
+}
+
+#[test]
+fn f2_64_takes_the_slot_of_a_button_held_right_then() {
+    let mut player = DiscPlayer::new();
+    player.disc = Some(interactive_disc(0x64));
+    player.set_input(InputButtons {
+        up: true,
+        ..Default::default()
+    });
+    assert_eq!(player.run_frame(), PlayerStop::Ok);
+    assert!(!player.is_waiting_for_input());
+    // Up is B2: destinations[1] (S=4 F=4 -> LBA 170), track_index 160.
+    assert_eq!(player.track_index, 160);
+}
+
+#[test]
 fn interactive_choice_pauses_and_seeks_on_button_edge() {
     let mut player = DiscPlayer::new();
     player.disc = Some(interactive_disc(0x44));

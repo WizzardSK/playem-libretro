@@ -136,3 +136,20 @@ libretro-build-webos-armv7a:
   extends:
     - .libretro-rust-webos-armv7a-default
     - .core-defs
+
+# Nintendo Switch 2 (libounce). The ci-templates rust-libounce.yml passes a
+# cargo target that does not exist, so the job runs scripts/build-libounce.sh
+# in the same image instead. allow_failure while it is new.
+libretro-build-libounce-aarch64:
+  image: $CI_SERVER_HOST:5050/libretro-infrastructure/libretro-build-libounce-devkitpro:latest
+  stage: build-shared
+  allow_failure: true
+  extends:
+    - .core-defs
+  script:
+    - export NUMPROC=$(($(nproc)/5))
+    - bash scripts/build-libounce.sh
+  artifacts:
+    paths:
+      - playdiaemu_libretro_libounce.nro
+    expire_in: 10 min

@@ -7,6 +7,8 @@
 mod api;
 mod callbacks;
 mod constants;
+#[cfg(feature = "libounce")]
+mod libounce;
 mod logger;
 mod types;
 mod vfs;

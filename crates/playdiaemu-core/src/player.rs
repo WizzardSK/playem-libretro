@@ -43,6 +43,10 @@ pub struct DiscPlayer {
     waiting: Option<[Option<u32>; 7]>,
     wait_frames: u32,
     timeout_dest: Option<u32>,
+    /// A button pressed since the last scene loop, outside a choice: a loop
+    /// command is read once per pass (hundreds of frames), so a tap between
+    /// two passes must still break out when it comes round again.
+    loop_press: bool,
 }
 
 impl Default for DiscPlayer {
@@ -69,6 +73,7 @@ impl DiscPlayer {
             waiting: None,
             wait_frames: 0,
             timeout_dest: None,
+            loop_press: false,
         }
     }
 
@@ -104,6 +109,7 @@ impl DiscPlayer {
         self.waiting = None;
         self.wait_frames = 0;
         self.timeout_dest = None;
+        self.loop_press = false;
     }
 
     pub fn set_input(&mut self, held: InputButtons) {
@@ -111,6 +117,12 @@ impl DiscPlayer {
     }
 
     pub fn run_frame(&mut self) -> PlayerStop {
+        // A press that answers a choice is not a press for the next loop.
+        if self.waiting.is_some() {
+            self.loop_press = false;
+        } else if self.input.pressed != InputButtons::default() {
+            self.loop_press = true;
+        }
         if self.waiting.is_some() {
             // Level-triggered while waiting: a button already held when the menu
             // opens must still select (matching the interactive controller poll).
@@ -370,8 +382,11 @@ impl DiscPlayer {
                     return false;
                 };
                 self.resume_after(lba);
-                // Backward jumps loop until any held button breaks out.
-                if target <= lba && self.input.held != InputButtons::default() {
+                // Backward jumps loop until a button held now, or pressed
+                // since the last pass, breaks out.
+                let break_out = self.input.held != InputButtons::default() || self.loop_press;
+                if target <= lba && break_out {
+                    self.loop_press = false;
                     self.video.discard_pending();
                     return true;
                 }
@@ -639,6 +654,7 @@ impl DiscPlayer {
         self.audio.decode_body(p, &mut o)?;
         self.input.held = buttons_from_mask(take(&mut o, 1)?[0]);
         self.input.pressed = InputButtons::default();
+        self.loop_press = false;
         self.input.released = InputButtons::default();
         self.interactive.clear();
         Ok(())

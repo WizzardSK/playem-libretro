@@ -159,6 +159,65 @@ fn interactive_jump_uses_disc_lba_and_discards_prefetch() {
     assert_eq!(player.track_index, 173);
 }
 
+/// F2 40 at stream sector 30 (LBA 40) that jumps back to LBA 10 (S=2 unit=2).
+fn scene_loop_disc() -> DiscImage {
+    const SECTOR: usize = 2352;
+    let mut disc = interactive_disc(0x40);
+    let stream = &mut disc.tracks[1].data;
+    let cmd = stream[SECTOR..SECTOR * 2].to_vec();
+    stream[SECTOR + 18] = 0x08;
+    stream[SECTOR + 24] = 0;
+    stream[SECTOR * 30..SECTOR * 31].copy_from_slice(&cmd);
+    for button in 0..7 {
+        let off = SECTOR * 30 + 27 + button * 4;
+        stream[off + 1] = 2;
+        stream[off + 2] = 2;
+    }
+    disc
+}
+
+fn run_to_first_command(player: &mut DiscPlayer) {
+    for _ in 0..40 {
+        player.run_frame();
+        if !player.interactive.is_empty() {
+            return;
+        }
+    }
+    panic!("no F2 command reached");
+}
+
+#[test]
+fn scene_loop_jumps_back_without_a_press() {
+    let mut player = DiscPlayer::new();
+    player.disc = Some(scene_loop_disc());
+    run_to_first_command(&mut player);
+    assert!(
+        player.track_index < 30,
+        "track_index {}",
+        player.track_index
+    );
+}
+
+#[test]
+fn a_tap_before_the_loop_command_breaks_out_of_it() {
+    let mut player = DiscPlayer::new();
+    player.disc = Some(scene_loop_disc());
+    player.run_frame();
+    // Tapped and released well before the loop's sector is read.
+    player.set_input(InputButtons {
+        a: true,
+        ..Default::default()
+    });
+    player.run_frame();
+    player.set_input(InputButtons::default());
+    run_to_first_command(&mut player);
+    assert!(
+        player.track_index > 30,
+        "track_index {}",
+        player.track_index
+    );
+}
+
 #[test]
 fn interactive_choice_pauses_and_seeks_on_button_edge() {
     let mut player = DiscPlayer::new();

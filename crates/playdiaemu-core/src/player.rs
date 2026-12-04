@@ -378,6 +378,24 @@ impl DiscPlayer {
                 let _ = self.seek_lba(target);
                 true
             }
+            0x64 => {
+                // Timed jump with a player override: it moves on by itself
+                // like F2 60, but its seven slots differ (on Aqua Adventure
+                // B1-B6 continue to the next sector and B7 goes back), and the
+                // low nibble 4 marks the commands that read the controller
+                // (40/44, 60/64). A button held right then takes its own slot;
+                // nothing held, or an empty slot, takes the default one.
+                let slot = choice_slot(self.input.held)
+                    .filter(|&slot| destinations[slot].is_some())
+                    .unwrap_or(0);
+                let Some(target) = destinations[slot] else {
+                    log::warn!("F2 64 without valid destination at LBA {lba}");
+                    return false;
+                };
+                self.resume_after(lba);
+                let _ = self.seek_lba(target);
+                true
+            }
             0x80 => {
                 // Timeout modifier for a preceding/subsequent F2 44/50 choice:
                 // first destination slot is the fallback LBA (not a navigation command).

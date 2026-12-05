@@ -12,7 +12,7 @@ pub mod player;
 pub mod state;
 pub mod video;
 
-pub use content::{DiscImage, DiscKind, LoadError};
+pub use content::{DiscImage, DiscKind, FileSource, HostFiles, LoadError, ReadSeek};
 pub use input::{InputButtons, InputState};
 pub use player::{DiscPlayer, PlayerStop};
 pub use state::{SaveStateError, STATE_MAGIC, STATE_VERSION};

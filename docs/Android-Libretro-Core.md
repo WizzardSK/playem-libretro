@@ -31,6 +31,10 @@ Rules the core follows for any Android host:
 - Firmware belongs in the directory answered by
   `RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY`. The Playdia HLE player needs no
   BIOS, which is why `android.json` declares an empty firmware list.
+- Content is opened through the file system first, then through the frontend's
+  VFS (`RETRO_ENVIRONMENT_GET_VFS_INTERFACE`) when that fails, so storage
+  access framework `content://` paths load as `.zip` or single-image content;
+  a `.cue`'s sibling `.bin` files cannot be resolved as SAF paths.
 - Load failures are reported with `RETRO_ENVIRONMENT_SET_MESSAGE` and the log,
   never as a silent `false`; CD package failures name the missing file or ZIP
   entry.

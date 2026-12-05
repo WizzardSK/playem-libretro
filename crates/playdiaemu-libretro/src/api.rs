@@ -189,7 +189,7 @@ pub extern "C" fn retro_load_game(info: *const RetroGameInfo) -> bool {
         if !set_pixel_format() {
             return fail("Playdia: this frontend does not support XRGB8888 video.");
         }
-        if let Err(error) = player.load_path(&path) {
+        if let Err(error) = player.load_path_in(&path, &crate::vfs::ContentFiles::new()) {
             return fail(&format!(
                 "Playdia: failed to load \"{}\".\n{error}\n\n\
              Supported content: .cue + .bin, .iso, .bin, .img, \

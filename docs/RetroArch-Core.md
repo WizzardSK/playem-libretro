@@ -110,6 +110,10 @@ timeout destination, or slot 1 (Start/default) when no timeout is set.
 | Frame rate | 30 fps (HLE host frames; matches standalone) |
 | Sample rate | 44100 Hz |
 
+The core submits 1,470 stereo audio frames per host frame, including silence
+when no decoded audio is queued. This spreads XA sector bursts across several
+host frames so synchronous audio output does not stall video playback.
+
 ## Limitations
 
 - Cheats are stubbed (`retro_cheat_*` no-ops)

@@ -34,7 +34,11 @@ pub const RETRO_LOG_WARN: c_uint = 2;
 pub const RETRO_LOG_ERROR: c_uint = 3;
 
 /// Standalone HLE paces ~30 host frames/sec for disc video.
-pub const FRAMES_PER_SECOND: f64 = 30.0;
-pub const OUTPUT_SAMPLE_RATE: f64 = 44100.0;
+pub const FRAMES_PER_SECOND: u32 = 30;
+pub const AUDIO_FRAMES_PER_TICK: usize =
+    (playdiaemu_core::audio::OUT_RATE / FRAMES_PER_SECOND) as usize;
+pub const AUDIO_SAMPLES_PER_TICK: usize = AUDIO_FRAMES_PER_TICK * 2;
+/// Allow XA bursts to overlap while bounding the queued audio to 400 ms.
+pub const MAX_QUEUED_AUDIO_SAMPLES: usize = 12 * AUDIO_SAMPLES_PER_TICK;
 /// Match SPMP8000/Dingoo HLE shells.
 pub const PERFORMANCE_LEVEL: c_uint = 4;

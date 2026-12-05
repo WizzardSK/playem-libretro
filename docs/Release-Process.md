@@ -69,7 +69,8 @@ Pushing the tag triggers `.github/workflows/release.yml`, which:
 
 1. Go to [Releases](https://github.com/AloysHF/PlaydiaEmu/releases)
 2. Find the draft release created by CI
-3. Review the auto-generated changelog — edit if needed
+3. Review the auto-generated changelog — edit if needed (you can refer to the
+   changelog of the previous official release)
 4. Verify all expected artifacts are attached:
 
    Standalone emulator:

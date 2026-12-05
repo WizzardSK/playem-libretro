@@ -1188,7 +1188,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "playdiaemu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "playdiaemu-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cargo-husky",
  "crc32fast",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "playdiaemu-libretro"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "playdiaemu-core",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "playdiaemu-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",

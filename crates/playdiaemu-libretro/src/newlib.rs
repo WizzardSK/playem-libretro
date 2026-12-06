@@ -179,6 +179,18 @@ unsafe extern "C" fn munmap(addr: *mut c_void, _len: usize) -> c_int {
     0
 }
 
+/// newlib ships aligned_alloc but no posix_memalign, which std's allocator
+/// calls. std always passes a power-of-two alignment >= sizeof(void *).
+#[no_mangle]
+unsafe extern "C" fn posix_memalign(memptr: *mut *mut c_void, align: usize, size: usize) -> c_int {
+    let ptr = aligned_alloc(align, size);
+    if ptr.is_null() {
+        return 12; // ENOMEM
+    }
+    *memptr = ptr;
+    0
+}
+
 #[no_mangle]
 unsafe extern "C" fn getauxval(_kind: u64) -> u64 {
     0

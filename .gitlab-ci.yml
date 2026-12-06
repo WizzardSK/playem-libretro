@@ -238,11 +238,13 @@ libretro-build-libounce-aarch64:
       lib=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a
       nm="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm"
 
-      # Everything the archive leaves undefined must come from libnx, newlib or
-      # libgcc; anything else would fail when RetroArch links its Switch NRO.
+      # Everything the archive leaves undefined must come from libnx, newlib
+      # (libc, libsysbase) or libgcc; anything else would fail when RetroArch
+      # links its Switch NRO.
       have=$(mktemp)
       for f in "$DEVKITPRO/libnx/lib/libnx.a" \
                "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libc.a" \
+               "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libsysbase.a" \
                "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libm.a" \
                "$DEVKITPRO"/devkitA64/lib/gcc/aarch64-none-elf/*/libgcc.a; do
         "$nm" --defined-only "$f" 2>/dev/null || true

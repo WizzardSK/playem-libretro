@@ -575,6 +575,7 @@ jobs:
           have=$(mktemp)
           for f in "$DEVKITPRO/libnx/lib/libnx.a" \
                    "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libc.a" \
+                   "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libsysbase.a" \
                    "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libm.a" \
                    "$DEVKITPRO"/devkitA64/lib/gcc/aarch64-none-elf/*/libgcc.a; do
             "$nm" --defined-only "$f" 2>/dev/null || true

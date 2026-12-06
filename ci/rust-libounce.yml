@@ -264,6 +264,8 @@
       unsigned long _Unwind_GetTextRelBase(void *c) { (void)c; return 0; }
       void _Unwind_SetGR(void *c, int i, unsigned long v) { (void)c; (void)i; (void)v; }
       void _Unwind_SetIP(void *c, unsigned long v) { (void)c; (void)v; }
+      unsigned long _Unwind_GetCFA(void *c) { (void)c; return 0; }
+      void *_Unwind_FindEnclosingFunction(void *pc) { (void)pc; return 0; }
       NEWLIB_SHIM
       aarch64-none-elf-gcc -O2 -fPIC -fno-builtin -w -c "$shim/newlib_shim.c" -o "$shim/newlib_shim.o"
       # std asks for libgcc_s/libutil/librt/libdl/libpthread, which libounce

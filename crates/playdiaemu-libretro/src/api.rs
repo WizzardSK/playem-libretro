@@ -141,8 +141,8 @@ pub extern "C" fn retro_get_system_av_info(info: *mut RetroSystemAvInfo) {
             aspect_ratio: 4.0 / 3.0,
         };
         info.timing = RetroSystemTiming {
-            fps: FRAMES_PER_SECOND,
-            sample_rate: OUTPUT_SAMPLE_RATE,
+            fps: f64::from(FRAMES_PER_SECOND),
+            sample_rate: f64::from(playdiaemu_core::audio::OUT_RATE),
         };
     });
 }
@@ -269,6 +269,7 @@ pub extern "C" fn retro_run() {
         let Some(player) = guard.as_mut() else {
             return;
         };
+        let audio_was_empty = player.audio.pcm.is_empty();
         let _ = player.run_frame();
         let fb = player.framebuffer();
         callbacks::video_refresh(
@@ -278,14 +279,21 @@ pub extern "C" fn retro_run() {
             FB_WIDTH * 4,
         );
 
-        let mut audio = player.drain_audio();
-        if !audio.is_empty() {
-            scale_volume(&mut audio, VOLUME.load(Ordering::Relaxed));
-            // 16-bit stereo frames go through the batch callback only; the legacy
-            // per-sample callback is not part of the contract and a per-sample
-            // fallback would stall the frame when no batch sink is installed.
-            let _ = callbacks::audio_sample_batch(audio.as_ptr(), audio.len() / 2);
+        let queued = &mut player.audio.pcm;
+        let excess = queued.len().saturating_sub(MAX_QUEUED_AUDIO_SAMPLES);
+        queued.drain(..excess);
+
+        // XA arrives in sector-sized bursts. Submit one tick of audio even
+        // during silence so synchronous frontends can keep a steady cadence.
+        let mut audio = [0; AUDIO_SAMPLES_PER_TICK];
+        // Keep the first burst for one tick to absorb packet spacing jitter.
+        if !audio_was_empty {
+            let count = audio.len().min(queued.len());
+            audio[..count].copy_from_slice(&queued[..count]);
+            queued.drain(..count);
         }
+        scale_volume(&mut audio, VOLUME.load(Ordering::Relaxed));
+        let _ = callbacks::audio_sample_batch(audio.as_ptr(), AUDIO_FRAMES_PER_TICK);
     });
 }
 
@@ -325,7 +333,10 @@ pub extern "C" fn retro_serialize_size() -> usize {
     guard(0, || {
         if let Ok(guard) = CORE.lock() {
             if let Some(player) = guard.as_ref() {
-                return player.save_state().len() + SAVE_STATE_HEADER_LEN;
+                return player
+                    .save_state_with_audio_capacity(MAX_QUEUED_AUDIO_SAMPLES)
+                    .len()
+                    + SAVE_STATE_HEADER_LEN;
             }
         }
         0
@@ -340,7 +351,7 @@ pub extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
         }
         if let Ok(guard) = CORE.lock() {
             if let Some(player) = guard.as_ref() {
-                let blob = player.save_state();
+                let blob = player.save_state_with_audio_capacity(MAX_QUEUED_AUDIO_SAMPLES);
                 if size < blob.len() + SAVE_STATE_HEADER_LEN {
                     return false;
                 }
@@ -598,6 +609,7 @@ mod tests {
     static TEST_SWAP_AB: Mutex<&'static str> = Mutex::new("disabled");
     static TEST_DEBUG: Mutex<&'static str> = Mutex::new("disabled");
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+    static AUDIO_BATCHES: Mutex<Vec<Vec<i16>>> = Mutex::new(Vec::new());
 
     unsafe extern "C" fn test_log(_level: c_uint, _fmt: *const c_char) {}
 
@@ -688,6 +700,70 @@ mod tests {
             width == FB_WIDTH as c_uint && height == FB_HEIGHT as c_uint && pitch == FB_WIDTH * 4,
             Ordering::SeqCst,
         );
+    }
+
+    unsafe extern "C" fn record_audio(data: *const i16, frames: usize) -> usize {
+        AUDIO_BATCHES
+            .lock()
+            .unwrap()
+            .push(std::slice::from_raw_parts(data, frames * 2).to_vec());
+        frames
+    }
+
+    #[test]
+    fn spreads_xa_audio_across_host_frames() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let mut raw = vec![0; 2352 * 32];
+        for sector in raw.chunks_exact_mut(2352) {
+            sector[15] = 2;
+        }
+        raw[18..20].copy_from_slice(&[0x24, 0x04]); // Form2, 18.9 kHz mono ADPCM
+        raw[22..24].copy_from_slice(&[0x24, 0x04]);
+        for (index, group) in raw[24..2328].chunks_exact_mut(128).enumerate() {
+            group[16..].fill(if index < 9 { 0x11 } else { 0x22 });
+        }
+        let mut player = playdiaemu_core::player::DiscPlayer::new();
+        player.load_bytes(raw).unwrap();
+        player.run_frame();
+        let expected_pcm = player.drain_audio();
+        assert_eq!(expected_pcm.len(), 18_816);
+        player.reset();
+        *CORE.lock().unwrap() = Some(player);
+        VOLUME.store(100, Ordering::SeqCst);
+        retro_set_video_refresh(None);
+        retro_set_audio_sample_batch(Some(record_audio));
+        AUDIO_BATCHES.lock().unwrap().clear();
+
+        retro_run();
+        {
+            let batches = AUDIO_BATCHES.lock().unwrap();
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].len(), 2940);
+            assert!(batches[0].iter().all(|&sample| sample == 0));
+        }
+        let state_size = retro_serialize_size();
+        let mut state = vec![0; state_size];
+        assert!(retro_serialize(state.as_mut_ptr().cast(), state.len()));
+
+        for _ in 0..8 {
+            retro_run();
+        }
+        let batches = std::mem::take(&mut *AUDIO_BATCHES.lock().unwrap());
+        assert_eq!(batches.len(), 9);
+        assert!(batches.iter().all(|batch| batch.len() == 2940));
+        assert_eq!(retro_serialize_size(), state_size);
+        let audio: Vec<_> = batches[1..].iter().flatten().copied().collect();
+        assert!(audio[..expected_pcm.len()] == expected_pcm);
+        assert!(audio[expected_pcm.len()..]
+            .iter()
+            .all(|&sample| sample == 0));
+
+        assert!(retro_unserialize(state.as_ptr().cast(), state.len()));
+        retro_run();
+        assert!(AUDIO_BATCHES.lock().unwrap().as_slice() == &batches[1..2]);
+
+        retro_set_audio_sample_batch(None);
+        retro_unload_game();
     }
 
     fn synthetic_raw_disc() -> Vec<u8> {

@@ -73,7 +73,8 @@ command-line options.
 
 Build the libretro core and load a disc image through RetroArch's
 **Load Content** menu. The core uses the same HLE disc player as the
-standalone emulator (no BIOS). See [RetroArch Core](docs/RetroArch-Core.md)
+standalone emulator (no BIOS) and batches XA audio at the host frame rate
+for smooth playback. See [RetroArch Core](docs/RetroArch-Core.md)
 for build, install (cdylib rename + `.info`), RetroPad mapping, features,
 and limitations.
 

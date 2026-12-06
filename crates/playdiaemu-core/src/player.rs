@@ -557,7 +557,17 @@ impl DiscPlayer {
     }
 
     pub fn save_state(&self) -> Vec<u8> {
-        let payload = self.encode_payload();
+        self.save_state_with_audio_capacity(0)
+    }
+
+    /// Reserve room for queued interleaved PCM without changing the state format.
+    pub fn save_state_with_audio_capacity(&self, samples: usize) -> Vec<u8> {
+        let mut payload = self.encode_payload();
+        let unused_samples = samples.saturating_sub(self.audio.pcm.len());
+        payload.resize(
+            payload.len() + unused_samples * std::mem::size_of::<i16>(),
+            0,
+        );
         encode_state(&self.identity, &payload)
     }
 

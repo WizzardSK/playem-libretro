@@ -58,7 +58,8 @@ git push origin v0.2.0
 Pushing the tag triggers `.github/workflows/release.yml`, which:
 
 1. **Builds standalone binaries** for Linux (x86_64 + aarch64), macOS (x86_64 + aarch64), and Windows
-2. **Builds libretro cores** for those platforms plus Android, iOS, and webOS (as `playdiaemu_libretro.<ext>`)
+2. **Builds libretro cores** for those platforms plus Android, iOS, webOS, and
+   Nintendo Switch 1 and 2 (the Switch artifacts contain NROs)
 3. **Builds the EmulatorJS core** for the browser as WebAssembly, packaged as
    `playdia-emu-emulatorjs.zip` with the WebGL2 and legacy `.data` bundles
 4. **Creates a draft GitHub Release** with:
@@ -69,7 +70,8 @@ Pushing the tag triggers `.github/workflows/release.yml`, which:
 
 1. Go to [Releases](https://github.com/AloysHF/PlaydiaEmu/releases)
 2. Find the draft release created by CI
-3. Review the auto-generated changelog — edit if needed
+3. Review the auto-generated changelog — edit if needed (you can refer to the
+   changelog of the previous official release)
 4. Verify all expected artifacts are attached:
 
    Standalone emulator:
@@ -80,7 +82,7 @@ Pushing the tag triggers `.github/workflows/release.yml`, which:
    - `playdia-emu-macos-aarch64.tar.gz`
    - `playdia-emu-windows-x86_64.zip`
 
-   Libretro cores (each archive contains `playdiaemu_libretro.<ext>` and `playdiaemu_libretro.info`):
+   Libretro cores (each archive contains the core and `playdiaemu_libretro.info`):
 
    - `playdia-emu-linux-x86_64-libretro.tar.gz`
    - `playdia-emu-linux-aarch64-libretro.tar.gz`
@@ -90,6 +92,9 @@ Pushing the tag triggers `.github/workflows/release.yml`, which:
    - `playdia-emu-android-libretro.tar.gz` (arm64-v8a, armeabi-v7a, x86, x86_64)
    - `playdia-emu-ios-libretro.tar.gz` (device arm64+x86_64 + arm64 simulator)
    - `playdia-emu-webos-libretro.tar.gz` (armv7)
+   - `playdia-emu-switch2-libretro.tar.gz` (`playdiaemu_libretro_libounce.nro`)
+   - `playdia-emu-switch1-libretro.tar.gz` (`playdiaemu_libretro_libnx.nro`, a
+     RetroArch NRO with the core linked in)
 
    Browser:
 

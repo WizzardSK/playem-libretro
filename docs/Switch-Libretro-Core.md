@@ -110,11 +110,9 @@ Neither build has been exercised inside RetroArch on a console.
 Both builds cross-compile to `aarch64-unknown-linux-gnu` and need devkitPro's
 devkitA64; the Switch 2 build also needs libounce.
 
-Switch 1 NRO (the CI job runs this inside
-`git.libretro.com:5050/libretro-infrastructure/libretro-build-libnx-devkitpro:v4-10-0`,
-the container RetroArch uses for its own Switch CI, so it already has
-devkitA64, libnx, the Switch portlibs and Rust once the toolchain is
-installed):
+Switch 1 NRO (the CI job runs this inside `devkitpro/devkita64`, which already
+has devkitA64, libnx, the Switch portlibs and the tools `Makefile.libnx` needs
+once the Rust toolchain is installed):
 
 ```bash
 export RUSTFLAGS="-C target-cpu=cortex-a57"

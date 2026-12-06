@@ -486,11 +486,11 @@ jobs:
     name: Build (Switch 1, libnx)
     runs-on: ubuntu-latest
     # RetroArch statically links each Switch 1 core into its own NRO, so the
-    # core archive is linked inside the same build container RetroArch uses for
-    # its own Switch CI. Keep the archive symbol gate in sync with the libnx
-    # job in .gitlab-ci.yml.
+    # archive is linked into a RetroArch NRO here. devkitPro's image carries
+    # devkitA64, libnx and the Switch portlibs Makefile.libnx links against.
+    # Keep the archive symbol gate in sync with the libnx job in .gitlab-ci.yml.
     container:
-      image: git.libretro.com:5050/libretro-infrastructure/libretro-build-libnx-devkitpro:v4-10-0
+      image: devkitpro/devkita64:20260219
       options: --user root
 
     steps:

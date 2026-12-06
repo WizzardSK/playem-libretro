@@ -7,8 +7,8 @@ limitations.
 ## Supported Platforms
 
 Columns match the [release workflow](https://github.com/AloysHF/PlaydiaEmu/blob/master/.github/workflows/release.yml):
-desktop rows build both a standalone binary and a libretro core; mobile/webOS
-rows are libretro artifacts only.
+desktop rows build both a standalone binary and a libretro core; mobile, webOS
+and Switch rows are libretro artifacts only.
 
 | Platform | Architecture | Standalone | Libretro |
 |----------|-------------|------------|----------|
@@ -20,6 +20,8 @@ rows are libretro artifacts only.
 | Android | arm64-v8a, armeabi-v7a, x86, x86_64 | — | ✅ Built in CI (artifact only) |
 | iOS | arm64 + x86_64 device, arm64 simulator | — | ✅ Built in CI (artifact only) |
 | webOS | armv7 | — | ✅ Built in CI (artifact only) |
+| Switch 1 | aarch64 (libnx) | — | ✅ RetroArch NRO built in CI |
+| Switch 2 | aarch64 (libounce) | — | ✅ Built in CI |
 
 ## Installation
 
@@ -60,6 +62,10 @@ platform-specific installation requirements:
 
 - [Android Libretro Core](Android-Libretro-Core.md)
 - [iOS Libretro Core](iOS-Libretro-Core.md)
+
+## Console Platforms
+
+- [Switch Libretro Core](Switch-Libretro-Core.md)
 
 ## Supported Features
 

@@ -137,19 +137,69 @@ libretro-build-webos-armv7a:
     - .libretro-rust-webos-armv7a-default
     - .core-defs
 
-# Nintendo Switch 2 (libounce). The ci-templates rust-libounce.yml passes a
-# cargo target that does not exist, so the job runs scripts/build-libounce.sh
-# in the same image instead. allow_failure while it is new.
-libretro-build-libounce-aarch64:
+# Nintendo Switch 2 (libounce).
+#
+# Rust has no libounce target, so the core is built for
+# aarch64-unknown-linux-gnu with devkitA64 and libounce's shared specs; the
+# glibc functions std expects come from the `libounce` feature
+# (crates/*/src/libounce.rs). The ci-templates rust-libounce.yml asks cargo for
+# a target that does not exist yet, so the build lives here instead of in a
+# per-core script. Drop the `libounce` feature, `-p` crate and artifact name
+# when copying this job into another core in the family; the rest is shared.
+#
+# allow_failure until the core has been run on a console: a build here is not
+# a support claim.
+.libretro-rust-libounce-aarch64:
   image: $CI_SERVER_HOST:5050/libretro-infrastructure/libretro-build-libounce-devkitpro:latest
   stage: build-shared
   allow_failure: true
   extends:
     - .core-defs
   script:
-    - export NUMPROC=$(($(nproc)/5))
-    - bash scripts/build-libounce.sh
+    - |
+      set -euo pipefail
+      export NUMPROC=$(($(nproc)/5))
+      export OUNCE_SHARED=1
+      source "$DEVKITPRO/switch2vars.sh"
+
+      # std asks for libgcc_s/libutil/librt/libdl/libpthread, which libounce
+      # does not ship as separate libraries; empty archives satisfy the linker.
+      stub=$(mktemp -d)
+      for lib in gcc_s util rt dl pthread; do
+        "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-ar" rc "$stub/lib$lib.a"
+      done
+
+      flags="-C linker=aarch64-none-elf-gcc -C target-cpu=cortex-a78c -L $stub"
+      for f in $LDFLAGS; do flags="$flags -C link-arg=$f"; done
+      flags="$flags -C link-arg=-Wl,-soname,${CORENAME}_libretro_libounce.nro"
+
+      RUSTFLAGS="$flags" cargo build --release --target aarch64-unknown-linux-gnu \
+        -p playdiaemu-libretro --features libounce -j "$NUMPROC"
+
+      elf=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.so
+      nm="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm"
+
+      # Every symbol the core needs must be exported by libounce: anything else
+      # would only fail when the console loads the core.
+      have=$(mktemp)
+      for lib in $(find "$DEVKITPRO/libounce" "$DEVKITPRO/portlibs/switch2" \
+                    \( -name 'libounce.so*' -o -name 'libstdc++.so*' \)); do
+        "$nm" -D --defined-only "$lib" 2>/dev/null || true
+      done | sed 's/.* //;s/@.*//' | sort -u > "$have"
+      missing=$("$nm" -D --undefined-only "$elf" | sed 's/.* //;s/@.*//' | sort -u | comm -23 - "$have")
+      if [ -n "$missing" ]; then
+        echo "symbols libounce does not have:"
+        echo "$missing"
+        exit 1
+      fi
+
+      "$DEVKITPRO/tools/bin/elf2nro" "$elf" "${CORENAME}_libretro_libounce.nro"
+      ls -l "${CORENAME}_libretro_libounce.nro"
   artifacts:
     paths:
-      - playdiaemu_libretro_libounce.nro
+      - ${CORENAME}_libretro_libounce.nro
     expire_in: 10 min
+
+libretro-build-libounce-aarch64:
+  extends:
+    - .libretro-rust-libounce-aarch64

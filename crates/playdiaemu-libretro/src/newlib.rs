@@ -23,6 +23,7 @@ extern "C" {
     fn unlink(path: *const c_char) -> c_int;
     fn rmdir(path: *const c_char) -> c_int;
     fn write(fd: c_int, buf: *const c_void, len: usize) -> isize;
+    fn read(fd: c_int, buf: *mut c_void, len: usize) -> isize;
     fn readdir(dir: *mut c_void) -> *mut c_void;
     fn nanosleep(req: *const NewlibTimespec, rem: *mut NewlibTimespec) -> c_int;
     fn gettimeofday(tv: *mut Timeval, tz: *mut c_void) -> c_int;
@@ -365,6 +366,24 @@ unsafe extern "C" fn writev(fd: c_int, iov: *const Iovec, count: c_int) -> isize
         }
         total += written;
         if (written as usize) < entry.len {
+            break;
+        }
+    }
+    total
+}
+
+/// newlib has no `readv`; each buffer is filled with its own read.
+#[no_mangle]
+unsafe extern "C" fn readv(fd: c_int, iov: *const Iovec, count: c_int) -> isize {
+    let mut total: isize = 0;
+    for i in 0..count.max(0) as usize {
+        let entry = &*iov.add(i);
+        let filled = read(fd, entry.base.cast_mut(), entry.len);
+        if filled < 0 {
+            return if total > 0 { total } else { -1 };
+        }
+        total += filled;
+        if (filled as usize) < entry.len {
             break;
         }
     }

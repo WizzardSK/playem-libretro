@@ -48,8 +48,9 @@ The devkitPro toolchains use newlib, while Rust's standard library expects the
 glibc ABI, so both builds enable a shim module (`src/newlib.rs`, built by the
 `libnx` or `libounce` feature): open flags, `struct stat` layout conversion,
 errno, `getrandom` from the console's `randomGet`, futex waits as yields,
-`statx` reported as unsupported so std falls back, `posix_memalign`, and
-panics aborting instead of unwinding (there is no unwinder).
+`statx` reported as unsupported so std falls back, `posix_memalign`,
+`readv`/`writev` built from single `read`/`write` calls, and panics aborting
+instead of unwinding (there is no unwinder).
 
 Two conversions are also what make the filesystem usable from a core:
 

@@ -393,10 +393,9 @@ jobs:
   build-switch2:
     name: Build (Switch 2, libounce)
     runs-on: ubuntu-latest
-    # Experimental: the core has not run on a console yet. The container is
-    # devkitPro's Switch image; libounce comes from its own pacman repository,
-    # the same steps as the libounce devkit image. Keep in sync with the
-    # libounce job in .gitlab-ci.yml.
+    # The container is devkitPro's Switch image; libounce comes from its own
+    # pacman repository, the same steps as the libounce devkit image. Keep in
+    # sync with the libounce job in .gitlab-ci.yml.
     container: devkitpro/devkita64:20260219
 
     steps:
@@ -486,11 +485,13 @@ jobs:
   build-switch1:
     name: Build (Switch 1, libnx)
     runs-on: ubuntu-latest
-    # Experimental: not linked into a RetroArch build yet. RetroArch on Switch
-    # statically links each core into its own NRO, so this produces the core's
-    # static library, not a loadable core. Keep in sync with the libnx job in
-    # .gitlab-ci.yml.
-    container: devkitpro/devkita64:20260219
+    # RetroArch statically links each Switch 1 core into its own NRO, so the
+    # core archive is linked inside the same build container RetroArch uses for
+    # its own Switch CI. Keep the archive symbol gate in sync with the libnx
+    # job in .gitlab-ci.yml.
+    container:
+      image: git.libretro.com:5050/libretro-infrastructure/libretro-build-libnx-devkitpro:v4-10-0
+      options: --user root
 
     steps:
       - name: Checkout
@@ -538,13 +539,30 @@ jobs:
             exit 1
           fi
 
+      - name: Fetch RetroArch source
+        shell: bash
+        run: |
+          mkdir -p retroarch
+          curl -fsSL https://github.com/libretro/RetroArch/archive/refs/tags/v1.22.2.tar.gz \
+            | tar xz -C retroarch --strip-components=1
+
+      - name: Link the core into a RetroArch NRO
+        shell: bash
+        run: |
+          # Makefile.libnx links libretro_libnx.a from the RetroArch root
+          # into retroarch_switch.nro.
+          cp target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a \
+            retroarch/libretro_libnx.a
+          make -C retroarch -f Makefile.libnx -j"$(nproc)"
+          ls -la retroarch/retroarch_switch.nro
+
       - name: Stage libretro core
         shell: bash
         run: |
           out="libretro/playdia-emu-switch1"
           mkdir -p "$out"
-          cp target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a \
-            "$out/playdiaemu_libretro_libnx.a"
+          cp retroarch/retroarch_switch.nro "$out/playdiaemu_libretro_libnx.nro"
+          cp crates/playdiaemu-libretro/playdiaemu_libretro.info "$out/"
           ls -la "$out"
 
       - name: Package libretro
@@ -559,6 +577,12 @@ jobs:
         with:
           name: playdia-emu-switch1
           path: playdia-emu-switch1-libretro.tar.gz
+
+      - name: Upload core archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: playdia-emu-switch1-archive
+          path: target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a
 
   build-emulatorjs:
     name: Build EmulatorJS core
@@ -652,12 +676,14 @@ jobs:
             - **Nintendo Switch 2**: `playdia-emu-switch2-libretro.tar.gz`
               (`playdiaemu_libretro_libounce.nro`)
             - **Nintendo Switch 1**: `playdia-emu-switch1-libretro.tar.gz`
-              (`playdiaemu_libretro_libnx.a`, a static library for building
-              RetroArch's Switch NROs, not a drop-in core)
+              (`playdiaemu_libretro_libnx.nro`, a RetroArch NRO with the core
+              linked in, plus `playdiaemu_libretro.info`)
 
             ### Browser (EmulatorJS)
             - `playdia-emu-emulatorjs.zip` contains the wasm core bundles and
               metadata, ready to drop into an EmulatorJS `data/` directory.
-          files: artifacts/**/*
+          files: |
+            artifacts/**/*.tar.gz
+            artifacts/**/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

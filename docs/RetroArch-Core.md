@@ -20,7 +20,7 @@ and Switch rows are libretro artifacts only.
 | Android | arm64-v8a, armeabi-v7a, x86, x86_64 | — | ✅ Built in CI (artifact only) |
 | iOS | arm64 + x86_64 device, arm64 simulator | — | ✅ Built in CI (artifact only) |
 | webOS | armv7 | — | ✅ Built in CI (artifact only) |
-| Switch 1 | aarch64 (libnx) | — | ✅ Static core built in CI |
+| Switch 1 | aarch64 (libnx) | — | ✅ RetroArch NRO built in CI |
 | Switch 2 | aarch64 (libounce) | — | ✅ Built in CI |
 
 ## Installation

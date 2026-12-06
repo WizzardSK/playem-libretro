@@ -446,7 +446,7 @@ jobs:
         shell: bash
         run: |
           elf=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.so
-          nm=aarch64-none-elf-nm
+          nm="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm"
           have=$(mktemp)
           for lib in $(find "$DEVKITPRO/libounce" "$DEVKITPRO/portlibs/switch2" \
                         \( -name 'libounce.so*' -o -name 'libstdc++.so*' \)); do
@@ -519,7 +519,7 @@ jobs:
         shell: bash
         run: |
           lib=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a
-          nm=aarch64-none-elf-nm
+          nm="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm"
           have=$(mktemp)
           for f in "$DEVKITPRO/libnx/lib/libnx.a" \
                    "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libc.a" \

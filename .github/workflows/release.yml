@@ -530,7 +530,7 @@ jobs:
           done | sed 's/.* //' | sort -u > "$have"
           own=$(mktemp)
           "$nm" --defined-only "$lib" | sed 's/.* //' | sort -u > "$own"
-          missing=$("$nm" -u "$lib" | sed 's/.* //' | grep -v ':$' | sort -u \
+          missing=$("$nm" -u "$lib" | awk '$1 == "U" { print $2 }' | sort -u \
             | comm -23 - "$own" | comm -23 - "$have")
           if [ -n "$missing" ]; then
             echo "symbols libnx/newlib does not have:"

@@ -650,10 +650,10 @@ jobs:
             - **Linux armhf (ARMv7 hard-float)**: `playdia-emu-linux-armhf-libretro.tar.gz`
               (32-bit armhf RetroArch builds: Debian, Raspberry Pi OS)
             - **Nintendo Switch 2**: `playdia-emu-switch2-libretro.tar.gz`
-              (`playdiaemu_libretro_libounce.nro`, experimental: not yet run on hardware)
+              (`playdiaemu_libretro_libounce.nro`)
             - **Nintendo Switch 1**: `playdia-emu-switch1-libretro.tar.gz`
-              (`playdiaemu_libretro_libnx.a`, experimental: a static library for
-              building RetroArch's Switch NROs, not a drop-in core)
+              (`playdiaemu_libretro_libnx.a`, a static library for building
+              RetroArch's Switch NROs, not a drop-in core)
 
             ### Browser (EmulatorJS)
             - `playdia-emu-emulatorjs.zip` contains the wasm core bundles and

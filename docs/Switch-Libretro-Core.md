@@ -11,8 +11,9 @@ yet, so nothing here is a support claim.
 
 The nightly and release workflows ship them as
 `playdia-emu-switch2-libretro.tar.gz` and
-`playdia-emu-switch1-libretro.tar.gz`. Both jobs are `allow_failure` on the
-libretro buildbot.
+`playdia-emu-switch1-libretro.tar.gz`. The libretro buildbot runs the two
+builds as `allow_failure` jobs; in this repository's GitHub workflows they are
+part of the release pipeline.
 
 ## Switch 2 (libounce)
 

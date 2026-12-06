@@ -390,6 +390,99 @@ jobs:
           name: playdia-emu-linux-armhf
           path: playdia-emu-linux-armhf-libretro.tar.gz
 
+  build-switch2:
+    name: Build (Switch 2, libounce)
+    runs-on: ubuntu-latest
+    # Experimental: the core has not run on a console yet. The container is
+    # devkitPro's Switch image; libounce comes from its own pacman repository,
+    # the same steps as the libounce devkit image. Keep in sync with the
+    # libounce job in .gitlab-ci.yml.
+    container: devkitpro/devkita64:20260219
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Switch 2 toolchain
+        run: |
+          # libounce is built with the newest devkitA64, so update it first.
+          dkp-pacman -Sy --noconfirm devkitA64
+          curl -fsSL https://raw.githubusercontent.com/ouncebrew/ounce-devkit/main/install.sh -o /tmp/ounce-install.sh
+          sh /tmp/ounce-install.sh
+          test -f "$DEVKITPRO/switch2vars.sh"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Cache Rust artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          key: switch2
+
+      - name: Build libretro core
+        shell: bash
+        run: |
+          export OUNCE_SHARED=1
+          source "$DEVKITPRO/switch2vars.sh"
+
+          # std asks for libgcc_s/libutil/librt/libdl/libpthread, which
+          # libounce does not ship as separate libraries; empty archives
+          # satisfy the linker.
+          stub=$(mktemp -d)
+          for lib in gcc_s util rt dl pthread; do
+            aarch64-none-elf-ar rc "$stub/lib$lib.a"
+          done
+
+          flags="-C linker=aarch64-none-elf-gcc -C target-cpu=cortex-a78c -L $stub"
+          for f in $LDFLAGS; do flags="$flags -C link-arg=$f"; done
+          flags="$flags -C link-arg=-Wl,-soname,playdiaemu_libretro_libounce.nro"
+
+          RUSTFLAGS="$flags" cargo build -p playdiaemu-libretro --release \
+            --target aarch64-unknown-linux-gnu --features libounce
+
+      - name: Verify libounce has every symbol the core needs
+        shell: bash
+        run: |
+          elf=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.so
+          nm=aarch64-none-elf-nm
+          have=$(mktemp)
+          for lib in $(find "$DEVKITPRO/libounce" "$DEVKITPRO/portlibs/switch2" \
+                        \( -name 'libounce.so*' -o -name 'libstdc++.so*' \)); do
+            "$nm" -D --defined-only "$lib" 2>/dev/null || true
+          done | sed 's/.* //;s/@.*//' | sort -u > "$have"
+          missing=$("$nm" -D --undefined-only "$elf" | sed 's/.* //;s/@.*//' | sort -u | comm -23 - "$have")
+          if [ -n "$missing" ]; then
+            echo "symbols libounce does not have:"
+            echo "$missing"
+            exit 1
+          fi
+
+      - name: Stage libretro core
+        shell: bash
+        run: |
+          out="libretro/playdia-emu-switch2"
+          mkdir -p "$out"
+          "$DEVKITPRO/tools/bin/elf2nro" \
+            target/aarch64-unknown-linux-gnu/release/libplaydiaemu.so \
+            "$out/playdiaemu_libretro_libounce.nro"
+          cp crates/playdiaemu-libretro/playdiaemu_libretro.info "$out/"
+          ls -la "$out"
+
+      - name: Package libretro
+        shell: bash
+        run: |
+          cd libretro
+          tar czf ../playdia-emu-switch2-libretro.tar.gz playdia-emu-switch2
+          cd ..
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: playdia-emu-switch2
+          path: playdia-emu-switch2-libretro.tar.gz
+
   build-emulatorjs:
     name: Build EmulatorJS core
     runs-on: ubuntu-latest
@@ -441,7 +534,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [build, build-android, build-ios, build-webos, build-armhf, build-emulatorjs]
+    needs: [build, build-android, build-ios, build-webos, build-armhf, build-switch2, build-emulatorjs]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
@@ -479,6 +572,8 @@ jobs:
             - **webOS**: `playdia-emu-webos-libretro.tar.gz` (armv7)
             - **Linux armhf (ARMv7 hard-float)**: `playdia-emu-linux-armhf-libretro.tar.gz`
               (32-bit armhf RetroArch builds: Debian, Raspberry Pi OS)
+            - **Nintendo Switch 2**: `playdia-emu-switch2-libretro.tar.gz`
+              (`playdiaemu_libretro_libounce.nro`, experimental: not yet run on hardware)
 
             ### Browser (EmulatorJS)
             - `playdia-emu-emulatorjs.zip` contains the wasm core bundles and

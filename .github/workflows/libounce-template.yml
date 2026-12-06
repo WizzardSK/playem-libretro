@@ -1,0 +1,62 @@
+name: libounce template check
+on:
+  push:
+    branches: ["ci-libounce-template"]
+  workflow_dispatch:
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          python3 - <<'PY'
+          import yaml
+          d = yaml.safe_load(open('ci/rust-libounce.yml'))
+          j = d['.libretro-rust-libounce']
+          assert d['.libretro-rust-libounce-aarch64-default']['extends'] == '.libretro-rust-libounce'
+          open('before.sh', 'w').write('\n'.join(j['before_script']) + '\n')
+          open('script.sh', 'w').write('\n'.join(j['script']) + '\n')
+          open('vars.sh', 'w').write(''.join(f'export {k}="{v}"\n' for k, v in j['variables'].items()))
+          print(j['artifacts'])
+          PY
+          bash -n script.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: template, path: "*.sh" }
+  build:
+    needs: extract
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:20260219
+    strategy:
+      fail-fast: false
+      matrix:
+        args: ["", "-p playdiaemu-libretro"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with: { name: template, path: /tmp/t }
+      - name: The libounce image (libretro-build-libounce-devkitpro Dockerfile)
+        run: |
+          apt-get update -qq && apt-get install -yq curl git make gcc >/dev/null
+          dkp-pacman -Syu --noconfirm >/dev/null
+          git clone -q --depth=1 https://github.com/ouncebrew/ounce-devkit.git /tmp/ounce && (cd /tmp/ounce && sh install.sh >/dev/null)
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          ~/.cargo/bin/rustup target add aarch64-unknown-linux-gnu
+      - name: Template job
+        shell: bash
+        env:
+          CORENAME: "playdiaemu"
+          ARGS: ${{ matrix.args }}
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH" DEVKITPRO=/opt/devkitpro
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-none-elf-gcc CC_aarch64_unknown_linux_gnu=aarch64-none-elf-gcc AR_aarch64_unknown_linux_gnu=aarch64-none-elf-ar
+          export PATH="$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH"
+          . /tmp/t/vars.sh
+          LIBNAME="${CORENAME}_libretro_libounce.nro"
+          [ -n "$ARGS" ] && CARGO_ARGS="$ARGS"
+          echo "CARGO_ARGS=$CARGO_ARGS"
+          . /tmp/t/before.sh
+          bash -e -c '. /tmp/t/script.sh'
+          aarch64-none-elf-nm -D --defined-only "target/aarch64-unknown-linux-gnu/release/lib${CORENAME}.so" | grep -c ' T ' 
+          aarch64-none-elf-nm -D --defined-only "target/aarch64-unknown-linux-gnu/release/lib${CORENAME}.so" | grep -E ' (retro_run|retro_init|stat64|clock_gettime)$'
+      - uses: actions/upload-artifact@v4
+        with: { name: "nro${{ strategy.job-index }}", path: "*_libretro_libounce.nro" }

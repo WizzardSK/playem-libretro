@@ -7,6 +7,12 @@
 # and linked into every core, so a core needs no Switch code of its own.
 # A panic aborts: there is no unwinder the glibc std can use.
 #
+# libounce's loader only takes initial-exec TLS ("a relocation is not
+# supported; compile shared libraries with -ftls-model=initial-exec"), and
+# the prebuilt std uses dynamic TLS, so std is rebuilt with the core: nightly
+# with rust-src, -Z tls-model=initial-exec and -Z build-std. The job fails if
+# a dynamic TLS relocation is left.
+#
 # The core's job:
 #
 #   libretro-build-libounce-aarch64:
@@ -29,6 +35,7 @@
     CARGO_TARGET: aarch64-unknown-linux-gnu
     CARGO_ARGS: --lib
     RUST_TARGET_CPU: cortex-a78c
+    RUST_TOOLCHAIN: nightly
   before_script:
     - export NUMPROC=$(($(nproc)/5)); [ "$NUMPROC" -ge 1 ] || NUMPROC=1
     - rm -f "$LIBNAME"
@@ -273,11 +280,16 @@
       for lib in gcc_s util rt dl pthread; do
         aarch64-none-elf-ar rc "$shim/lib$lib.a"
       done
-      flags="-C linker=aarch64-none-elf-gcc -C target-cpu=$RUST_TARGET_CPU -L $shim -C link-arg=$shim/newlib_shim.o"
+      flags="-C linker=aarch64-none-elf-gcc -C target-cpu=$RUST_TARGET_CPU -Z tls-model=initial-exec -L $shim -C link-arg=$shim/newlib_shim.o"
       for f in $LDFLAGS; do flags="$flags -C link-arg=$f"; done
       flags="$flags -C link-arg=-Wl,-soname,$LIBNAME"
-      RUSTFLAGS="$flags" cargo build --release --target "$CARGO_TARGET" $CARGO_ARGS -j "$NUMPROC"
+      RUSTFLAGS="$flags" cargo "+$RUST_TOOLCHAIN" build --release --target "$CARGO_TARGET" \
+        -Z build-std=std,panic_abort,panic_unwind $CARGO_ARGS -j "$NUMPROC"
       elf="target/$CARGO_TARGET/release/lib${CORENAME}.so"
+      if aarch64-none-elf-readelf -rW "$elf" | grep -E 'TLSDESC|TLS_DTPMOD|TLS_DTPREL'; then
+        echo "dynamic TLS relocations left: libounce only loads initial-exec TLS"
+        exit 1
+      fi
       nm=aarch64-none-elf-nm
       have=$(mktemp)
       for lib in $(find "$DEVKITPRO/libounce" "$DEVKITPRO/portlibs/switch2" \( -name 'libounce.so*' -o -name 'libstdc++.so*' \)); do

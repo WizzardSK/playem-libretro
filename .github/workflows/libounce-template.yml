@@ -40,7 +40,7 @@ jobs:
           dkp-pacman -Syu --noconfirm >/dev/null
           git clone -q --depth=1 https://github.com/ouncebrew/ounce-devkit.git /tmp/ounce && (cd /tmp/ounce && sh install.sh >/dev/null)
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          ~/.cargo/bin/rustup target add aarch64-unknown-linux-gnu
+          ~/.cargo/bin/rustup target add aarch64-unknown-linux-gnu && ~/.cargo/bin/rustup toolchain install nightly --profile minimal --component rust-src
       - name: Template job
         shell: bash
         env:

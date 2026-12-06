@@ -49,9 +49,32 @@ glibc ABI, so both builds enable a shim module (`src/newlib.rs`, built by the
 `libnx` or `libounce` feature): open flags, `struct stat` layout conversion,
 errno, `getrandom` from the console's `randomGet`, futex waits as yields,
 `statx` reported as unsupported so std falls back, `posix_memalign`, and
-panics aborting instead of unwinding (there is no unwinder). On any target
-other than aarch64 Linux the features are a compile error, where the shims
-cannot work.
+panics aborting instead of unwinding (there is no unwinder).
+
+Two conversions are also what make the filesystem usable from a core:
+
+- `readdir64`: newlib's `struct dirent` is `{ u16 d_ino; u8 d_type;
+  char d_name[256] }`, while std decodes the glibc layout. The shim repacks
+  every entry (`src/switch_dirent.rs`, unit-tested on the host) so directory
+  listing and exact-name matching work.
+- `clock_gettime`: newlib answers `CLOCK_MONOTONIC` with `EINVAL` and
+  `Instant::now()` panics, so monotonic clocks come from the system tick
+  (19.2 MHz) and real time from `gettimeofday`.
+
+On any target other than aarch64 Linux the features are a compile error, where
+the shims cannot work.
+
+## Known limitations
+
+- Neither image has been run inside RetroArch on a console. The Switch 2 NRO
+  has not been loaded anywhere yet.
+- `mprotect` is a no-op: cores that generate or remap executable pages (JIT)
+  cannot run on this build; a real port would need libnx's JIT API.
+- There is no unwinder, so any panic aborts. Cores that rely on
+  `catch_unwind` for recoverable panics need a per-core decision.
+- `dirfd`/`fdopendir` are unsupported (newlib keeps `DIR` opaque), so
+  recursive deletion through std (`remove_dir_all`) fails cleanly; listing
+  directories works.
 
 ## Verification
 

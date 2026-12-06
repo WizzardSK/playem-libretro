@@ -30,7 +30,7 @@
     CARGO_ARGS: --lib
     RUST_TARGET_CPU: cortex-a78c
   before_script:
-    - export NUMPROC=$(($(nproc)/5))
+    - export NUMPROC=$(($(nproc)/5)); [ "$NUMPROC" -ge 1 ] || NUMPROC=1
     - rm -f "$LIBNAME"
     - |
       if command -v git-restore-mtime >/dev/null 2>&1; then

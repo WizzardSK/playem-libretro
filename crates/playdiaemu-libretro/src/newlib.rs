@@ -7,15 +7,26 @@
 //! Neither image has an unwinder the glibc std can use, so a panic aborts
 //! instead of being caught at the C ABI.
 
+use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::os::raw::{c_char, c_int, c_long, c_uint};
+
+use crate::switch_dirent::{convert, GlibcDirent, NewlibDirent};
 
 extern "C" {
     fn __errno() -> *mut c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn stat(path: *const c_char, buf: *mut NewlibStat) -> c_int;
     fn fstat(fd: c_int, buf: *mut NewlibStat) -> c_int;
+    fn lstat(path: *const c_char, buf: *mut NewlibStat) -> c_int;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
+    fn unlink(path: *const c_char) -> c_int;
+    fn rmdir(path: *const c_char) -> c_int;
+    fn write(fd: c_int, buf: *const c_void, len: usize) -> isize;
+    fn readdir(dir: *mut c_void) -> *mut c_void;
+    fn nanosleep(req: *const NewlibTimespec, rem: *mut NewlibTimespec) -> c_int;
+    fn gettimeofday(tv: *mut Timeval, tz: *mut c_void) -> c_int;
+    fn svcGetSystemTick() -> u64;
     fn aligned_alloc(align: usize, size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
     fn sched_yield() -> c_int;
@@ -24,7 +35,11 @@ extern "C" {
 }
 
 // glibc's numbers, which std uses, where newlib's differ.
+const GLIBC_EINTR: c_int = 4;
+const GLIBC_EINVAL: c_int = 22;
 const GLIBC_ENOSYS: c_int = 38;
+const AT_FDCWD: c_int = -100;
+const AT_REMOVEDIR: c_int = 0x200;
 const GLIBC_O_CREAT: c_int = 0o100;
 const GLIBC_O_EXCL: c_int = 0o200;
 const GLIBC_O_TRUNC: c_int = 0o1000;
@@ -41,6 +56,9 @@ const FUTEX_WAKE: c_long = 1;
 
 const MAP_ANONYMOUS: c_int = 0x20;
 const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+
+/// The Switch system tick counter runs at 19.2 MHz on every model.
+const SWITCH_TICK_FREQ: u64 = 19_200_000;
 
 /// newlib's `struct stat` in libounce (104 bytes).
 #[repr(C)]
@@ -59,6 +77,20 @@ struct NewlibStat {
     blksize: i64,
     blocks: i64,
     spare: [i64; 2],
+}
+
+/// newlib's `struct timespec`; 64-bit `time_t` on aarch64.
+#[repr(C)]
+struct NewlibTimespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+/// aarch64 newlib's `struct timeval`.
+#[repr(C)]
+struct Timeval {
+    tv_sec: i64,
+    tv_usec: i64,
 }
 
 /// glibc's aarch64 `struct stat64` (128 bytes), what std reads.
@@ -80,6 +112,12 @@ struct GlibcStat64 {
     mtime: [i64; 2],
     ctime: [i64; 2],
     unused: [i32; 2],
+}
+
+#[repr(C)]
+struct Iovec {
+    base: *const c_void,
+    len: usize,
 }
 
 fn set_errno(value: c_int) {
@@ -144,6 +182,26 @@ unsafe extern "C" fn stat64(path: *const c_char, buf: *mut GlibcStat64) -> c_int
 unsafe extern "C" fn fstat64(fd: c_int, buf: *mut GlibcStat64) -> c_int {
     let mut st: NewlibStat = std::mem::zeroed();
     convert_stat(fstat(fd, &mut st), &st, buf)
+}
+
+#[no_mangle]
+unsafe extern "C" fn lstat64(path: *const c_char, buf: *mut GlibcStat64) -> c_int {
+    let mut st: NewlibStat = std::mem::zeroed();
+    convert_stat(lstat(path, &mut st), &st, buf)
+}
+
+#[no_mangle]
+unsafe extern "C" fn fstatat64(
+    dirfd: c_int,
+    path: *const c_char,
+    buf: *mut GlibcStat64,
+    _flags: c_int,
+) -> c_int {
+    if dirfd != AT_FDCWD {
+        set_errno(GLIBC_ENOSYS);
+        return -1;
+    }
+    stat64(path, buf)
 }
 
 #[no_mangle]
@@ -228,6 +286,177 @@ unsafe extern "C" fn getrandom(buf: *mut c_void, len: usize, _flags: c_uint) -> 
 #[no_mangle]
 unsafe extern "C" fn gettid() -> c_int {
     1
+}
+
+struct DirentBuffer(UnsafeCell<GlibcDirent>);
+
+// SAFETY: the single entry is written and read back on the calling thread,
+// before the next readdir64; newlib's readdir has the same non-reentrant
+// contract. A core iterates one directory at a time on the libretro thread.
+unsafe impl Sync for DirentBuffer {}
+
+static DIRENT_BUFFER: DirentBuffer = DirentBuffer(UnsafeCell::new(GlibcDirent::EMPTY));
+
+/// std's directory walkers use the 64-bit name and decode the glibc layout,
+/// which aarch64 newlib does not use (16-bit inode, no offset or record
+/// length), so each entry is repacked before std sees it.
+#[no_mangle]
+unsafe extern "C" fn readdir64(dir: *mut c_void) -> *mut c_void {
+    let entry = readdir(dir);
+    if entry.is_null() {
+        return std::ptr::null_mut();
+    }
+    let out = &mut *DIRENT_BUFFER.0.get();
+    *out = convert(&*entry.cast::<NewlibDirent>());
+    (out as *mut GlibcDirent).cast::<c_void>()
+}
+
+/// newlib keeps `DIR` opaque to us.
+#[no_mangle]
+unsafe extern "C" fn dirfd(_dir: *mut c_void) -> c_int {
+    set_errno(GLIBC_ENOSYS);
+    -1
+}
+
+/// Only std's `remove_dir_all` wants it; newlib has no `fdopendir` and no way
+/// to recover a path from the descriptor, so the call fails cleanly.
+#[no_mangle]
+unsafe extern "C" fn fdopendir(_fd: c_int) -> *mut c_void {
+    set_errno(GLIBC_ENOSYS);
+    std::ptr::null_mut()
+}
+
+#[no_mangle]
+unsafe extern "C" fn openat64(
+    dirfd: c_int,
+    path: *const c_char,
+    flags: c_int,
+    mode: c_uint,
+) -> c_int {
+    if dirfd != AT_FDCWD {
+        set_errno(GLIBC_ENOSYS);
+        return -1;
+    }
+    open64(path, flags, mode)
+}
+
+#[no_mangle]
+unsafe extern "C" fn unlinkat(dirfd: c_int, path: *const c_char, flags: c_int) -> c_int {
+    if dirfd != AT_FDCWD {
+        set_errno(GLIBC_ENOSYS);
+        return -1;
+    }
+    if flags & AT_REMOVEDIR != 0 {
+        rmdir(path)
+    } else {
+        unlink(path)
+    }
+}
+
+/// newlib has no `writev`; each buffer goes out with its own write.
+#[no_mangle]
+unsafe extern "C" fn writev(fd: c_int, iov: *const Iovec, count: c_int) -> isize {
+    let mut total: isize = 0;
+    for i in 0..count.max(0) as usize {
+        let entry = &*iov.add(i);
+        let written = write(fd, entry.base, entry.len);
+        if written < 0 {
+            return if total > 0 { total } else { -1 };
+        }
+        total += written;
+        if (written as usize) < entry.len {
+            break;
+        }
+    }
+    total
+}
+
+#[no_mangle]
+unsafe extern "C" fn dlsym(_handle: *mut c_void, _name: *const c_char) -> *mut c_void {
+    std::ptr::null_mut()
+}
+
+/// std's `Instant` asks for `CLOCK_MONOTONIC` and panics when newlib answers
+/// EINVAL; monotonic clocks come from the system tick, and real time from
+/// newlib's `gettimeofday`.
+#[no_mangle]
+unsafe extern "C" fn clock_gettime(clock: c_int, tp: *mut NewlibTimespec) -> c_int {
+    if tp.is_null() {
+        set_errno(GLIBC_EINVAL);
+        return -1;
+    }
+    if clock == 0 {
+        let mut tv = Timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        };
+        if gettimeofday(&mut tv, std::ptr::null_mut()) != 0 {
+            return -1;
+        }
+        tp.write(NewlibTimespec {
+            tv_sec: tv.tv_sec,
+            tv_nsec: tv.tv_usec * 1000,
+        });
+        return 0;
+    }
+    let ticks = svcGetSystemTick();
+    tp.write(NewlibTimespec {
+        tv_sec: (ticks / SWITCH_TICK_FREQ) as i64,
+        tv_nsec: (ticks % SWITCH_TICK_FREQ * 1_000_000_000 / SWITCH_TICK_FREQ) as i64,
+    });
+    0
+}
+
+/// std sleeps through `clock_nanosleep`; newlib only has `nanosleep`, and the
+/// images carry no signals, so the clock id does not change the wait.
+#[no_mangle]
+unsafe extern "C" fn clock_nanosleep(
+    _clock: c_int,
+    _flags: c_int,
+    req: *const NewlibTimespec,
+    rem: *mut NewlibTimespec,
+) -> c_int {
+    nanosleep(req, rem)
+}
+
+/// Switch homebrew memory is executable, so JIT pages need no remapping.
+#[no_mangle]
+unsafe extern "C" fn mprotect(_addr: *mut c_void, _len: usize, _prot: c_int) -> c_int {
+    0
+}
+
+#[no_mangle]
+unsafe extern "C" fn sysconf(name: c_int) -> c_long {
+    match name {
+        30 => 4096, // _SC_PAGESIZE
+        84 => 4,    // _SC_NPROCESSORS_ONLN
+        2 => 100,   // _SC_CLK_TCK
+        _ => {
+            set_errno(GLIBC_EINVAL);
+            -1
+        }
+    }
+}
+
+/// No signal handlers on these images, so `pause` reports an interrupted call
+/// instead of blocking forever.
+#[no_mangle]
+unsafe extern "C" fn pause() -> c_int {
+    set_errno(GLIBC_EINTR);
+    -1
+}
+
+#[no_mangle]
+unsafe extern "C" fn pthread_setname_np(_thread: u64, _name: *const c_char) -> c_int {
+    0
+}
+
+#[no_mangle]
+unsafe extern "C" fn sched_getaffinity(_pid: c_int, cpusetsize: usize, mask: *mut c_void) -> c_int {
+    if !mask.is_null() && cpusetsize >= 4 {
+        (mask as *mut u32).write(0xF);
+    }
+    0
 }
 
 /// Unsupported, so std falls back to stat64/fstat64.

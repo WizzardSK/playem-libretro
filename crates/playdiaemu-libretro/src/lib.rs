@@ -9,6 +9,7 @@ mod callbacks;
 mod constants;
 #[cfg(any(feature = "libnx", feature = "libounce"))]
 mod newlib;
+mod switch_dirent;
 #[cfg(all(
     feature = "libounce",
     not(all(target_arch = "aarch64", target_os = "linux"))

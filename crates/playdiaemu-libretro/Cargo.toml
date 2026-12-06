@@ -13,8 +13,10 @@ name = "playdiaemu"
 crate-type = ["cdylib", "staticlib"]
 
 [features]
-# Nintendo Switch 2: glibc functions std needs, on top of libounce (src/libounce.rs).
+# Nintendo Switch 2: glibc functions std needs, on top of libounce (src/newlib.rs).
 libounce = []
+# Nintendo Switch 1: the same shims on top of libnx (src/newlib.rs).
+libnx = []
 
 [dependencies]
 playdiaemu-core = { path = "../playdiaemu-core" }

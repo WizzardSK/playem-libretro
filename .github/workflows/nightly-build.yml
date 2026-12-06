@@ -535,6 +535,83 @@ jobs:
           path: playdia-emu-switch2-libretro.tar.gz
           retention-days: 7
 
+  build-switch1:
+    name: Build (Switch 1, libnx)
+    runs-on: ubuntu-latest
+    # Experimental: not linked into a RetroArch build yet. RetroArch on Switch
+    # statically links each core into its own NRO, so this produces the core's
+    # static library, not a loadable core. Keep in sync with the libnx job in
+    # .gitlab-ci.yml.
+    container: devkitpro/devkita64:20260219
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Cache Rust artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          key: nightly-switch1
+
+      - name: Build libretro core
+        shell: bash
+        run: |
+          # staticlib only, so no target linker is involved: the Switch
+          # frontend links the archive into its own NRO.
+          RUSTFLAGS="-C target-cpu=cortex-a57" cargo rustc -p playdiaemu-libretro \
+            --release --target aarch64-unknown-linux-gnu --features libnx \
+            --crate-type staticlib
+
+      - name: Verify libnx/newlib have every symbol the core needs
+        shell: bash
+        run: |
+          lib=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a
+          nm=aarch64-none-elf-nm
+          have=$(mktemp)
+          for f in "$DEVKITPRO/libnx/lib/libnx.a" \
+                   "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libc.a" \
+                   "$DEVKITPRO/devkitA64/aarch64-none-elf/lib/libm.a" \
+                   "$DEVKITPRO"/devkitA64/lib/gcc/aarch64-none-elf/*/libgcc.a; do
+            "$nm" --defined-only "$f" 2>/dev/null || true
+          done | sed 's/.* //' | sort -u > "$have"
+          own=$(mktemp)
+          "$nm" --defined-only "$lib" | sed 's/.* //' | sort -u > "$own"
+          missing=$("$nm" -u "$lib" | sed 's/.* //' | grep -v ':$' | sort -u \
+            | comm -23 - "$own" | comm -23 - "$have")
+          if [ -n "$missing" ]; then
+            echo "symbols libnx/newlib does not have:"
+            echo "$missing"
+            exit 1
+          fi
+
+      - name: Stage libretro core
+        shell: bash
+        run: |
+          out="libretro/playdia-emu-switch1"
+          mkdir -p "$out"
+          cp target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a \
+            "$out/playdiaemu_libretro_libnx.a"
+          ls -la "$out"
+
+      - name: Package libretro
+        shell: bash
+        run: |
+          cd libretro
+          tar czf ../playdia-emu-switch1-libretro.tar.gz playdia-emu-switch1
+          cd ..
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: playdia-emu-switch1
+          path: playdia-emu-switch1-libretro.tar.gz
+          retention-days: 7
+
   build-emulatorjs:
     name: Build EmulatorJS core
     runs-on: ubuntu-latest
@@ -587,7 +664,7 @@ jobs:
 
   release:
     name: Publish Nightly Release
-    needs: [build, build-android, build-ios, build-webos, build-armhf, build-switch2, build-emulatorjs]
+    needs: [build, build-android, build-ios, build-webos, build-armhf, build-switch2, build-switch1, build-emulatorjs]
     runs-on: ubuntu-latest
     steps:
       - name: Compute version metadata
@@ -631,7 +708,7 @@ jobs:
 
           - Built: $DATETIME
           - Commit: [\`$SHORT_SHA\`](https://github.com/$REPO/commit/${{ github.sha }})
-          - Platforms: Windows x86_64/i686, macOS x86_64/aarch64, Linux x86_64/aarch64/i686 (the i686 builds are libretro cores only) plus a Linux armhf libretro core, Android (arm64-v8a/armeabi-v7a/x86/x86_64), iOS (arm64/x86_64/simulator), webOS (armv7), Nintendo Switch 2 (experimental, not yet run on hardware)
+          - Platforms: Windows x86_64/i686, macOS x86_64/aarch64, Linux x86_64/aarch64/i686 (the i686 builds are libretro cores only) plus a Linux armhf libretro core, Android (arm64-v8a/armeabi-v7a/x86/x86_64), iOS (arm64/x86_64/simulator), webOS (armv7), Nintendo Switch 2 (experimental, not yet run on hardware), and a Nintendo Switch 1 libnx core archive (experimental: a static library for building RetroArch's Switch NROs, not a drop-in core)
           - Includes the standalone emulator (\`playdia-emu\`), the libretro core (\`*-libretro.*\`) for RetroArch, and the EmulatorJS browser core (\`playdia-emu-emulatorjs.zip\`)
 
           ⚠️ Unsigned build: Windows SmartScreen / macOS Gatekeeper may block on first launch.

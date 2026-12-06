@@ -1,10 +1,10 @@
-//! Nintendo Switch 2 (libounce) build: the core is compiled for
-//! `aarch64-unknown-linux-gnu`, whose std expects a few glibc functions that
-//! libounce (newlib) does not have, or has with other numbers and layouts.
-//! They are provided here on top of libounce. Only built with the `libounce`
-//! feature.
+//! Nintendo Switch builds (Switch 1 libnx, Switch 2 libounce): the core is
+//! compiled for `aarch64-unknown-linux-gnu`, whose std expects a few glibc
+//! functions that newlib does not have, or has with other numbers and layouts.
+//! They are provided here on top of libnx / libounce. Only built with the
+//! `libnx` or `libounce` feature.
 //!
-//! The libounce image has no unwinder (no libgcc_eh), so a panic aborts
+//! Neither image has an unwinder the glibc std can use, so a panic aborts
 //! instead of being caught at the C ABI.
 
 use std::ffi::c_void;
@@ -237,7 +237,7 @@ unsafe extern "C" fn dl_iterate_phdr(_callback: *mut c_void, _data: *mut c_void)
     0
 }
 
-// The unwinder libounce lacks: a panic that would unwind aborts.
+// The unwinder the glibc std wants: a panic that would unwind aborts.
 #[no_mangle]
 unsafe extern "C" fn _Unwind_RaiseException(_exception: *mut c_void) -> c_int {
     abort()

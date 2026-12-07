@@ -137,6 +137,51 @@ fn disc_loads_cue_and_zip_through_a_file_source() {
     assert!(DiscImage::from_path_in(&dir.join("other.cue"), &files).is_err());
 }
 
+/// A source that can be read to its end but not seek to it, like a pipe a
+/// frontend's VFS hands over for streaming content.
+struct StreamingFiles(HashMap<PathBuf, Vec<u8>>);
+
+struct NoEndSeek(std::io::Cursor<Vec<u8>>);
+
+impl std::io::Read for NoEndSeek {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Seek for NoEndSeek {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        match pos {
+            std::io::SeekFrom::End(_) => Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
+            _ => self.0.seek(pos),
+        }
+    }
+}
+
+impl FileSource for StreamingFiles {
+    fn open(&self, path: &Path) -> std::io::Result<Box<dyn ReadSeek>> {
+        let data = self
+            .0
+            .get(path)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        Ok(Box::new(NoEndSeek(std::io::Cursor::new(data.clone()))))
+    }
+}
+
+#[test]
+fn disc_loads_from_a_source_that_cannot_seek_to_its_end() {
+    let path = Path::new("content://storage/Playdia/game.bin");
+    let raw: Vec<u8> = (0..RAW_SECTOR * 301).map(|i| i as u8).collect();
+    let mut files = HashMap::new();
+    files.insert(path.to_path_buf(), raw.clone());
+    let files = StreamingFiles(files);
+
+    let d = DiscImage::from_path_in(path, &files).unwrap();
+    assert_eq!(d.kind, playdiaemu_core::DiscKind::SingleRaw);
+    assert_eq!(d.total_sectors, 301);
+    assert_eq!(d.single.as_ref().unwrap().data, raw);
+}
+
 #[test]
 fn state_roundtrip() {
     let id = ContentIdentity {

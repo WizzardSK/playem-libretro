@@ -21,13 +21,16 @@ The core is built for `aarch64-unknown-linux-gnu` with the devkitA64 linker and
 libounce's shared specs, converted to an NRO with `elf2nro`. It is the core
 NRO only: Switch 2 keeps the frontend and cores in separate NROs, so testers
 also need a libounce RetroArch frontend to load it. Rust has no libounce
-target, so the glibc functions std expects come from the `libounce` feature
-(see [newlib shims](#newlib-shims)).
+target, so the glibc functions std expects come from the build image's C shim
+(`/opt/libounce/rust/shims/newlib_shim.c`, the counterpart of
+[newlib shims](#newlib-shims)), which the ci-templates job links into every
+Rust core. libounce's loader only takes initial-exec TLS, and the prebuilt std
+uses dynamic TLS, so std is rebuilt with the core (nightly,
+`-Z build-std`, `-Z tls-model=initial-exec`).
 
-Every undefined symbol of the core is checked against libounce and libstdc++
-before the NRO is produced, so a missing runtime function fails the build
-instead of the console. It has not been loaded on hardware; treat load
-failures in RetroArch until console testing has happened as expected.
+Every undefined symbol of the core is checked against libounce and libstdc++,
+and the build fails on a dynamic TLS relocation, before the NRO is produced,
+so either fails the build instead of the console.
 
 ## Switch 1 (libnx)
 
@@ -59,8 +62,8 @@ confirm it.
 ## newlib shims
 
 The devkitPro toolchains use newlib, while Rust's standard library expects the
-glibc ABI, so both builds enable a shim module (`src/newlib.rs`, built by the
-`libnx` or `libounce` feature): open flags, `struct stat` layout conversion,
+glibc ABI, so the Switch 1 build enables a shim module (`src/newlib.rs`, built
+by the `libnx` feature; the Switch 2 image's C shim does the same): open flags, `struct stat` layout conversion,
 errno, `getrandom` from the console's `randomGet`, futex waits as yields,
 `statx` reported as unsupported so std falls back, `posix_memalign`,
 `readv`/`writev` built from single `read`/`write` calls, and panics aborting
@@ -81,8 +84,7 @@ the shims cannot work.
 
 ## Known limitations
 
-- Neither NRO has been run inside RetroArch on a console. The Switch 1
-  RetroArch NRO is a new link; the Switch 2 NRO has not been loaded anywhere.
+- The Switch 1 RetroArch NRO has not been run on a console; it is a new link.
 - `mprotect` is a no-op: cores that generate or remap executable pages (JIT)
   cannot run on this build; a real port would need libnx's JIT API.
 - There is no unwinder, so any panic aborts. Cores that rely on
@@ -100,10 +102,8 @@ the shims cannot work.
   same disc in the host `--headless` player, and the captured frame is
   pixel-identical. The RetroArch NRO that CI produces is a different link and
   has not been run.
-- Switch 2: builds and passes the symbol check in CI. No Switch 2 emulator is
-  available to load the NRO, so it has not run at all yet.
-
-Neither build has been exercised inside RetroArch on a console.
+- Switch 2: a build with initial-exec TLS loaded in RetroArch on a Switch 2
+  and ran Mari-nee no Heya (December 2026).
 
 ## Building locally
 
@@ -134,8 +134,8 @@ If you only need the archive for your own libnx frontend, stop after the
 `cargo rustc` step; it lands at
 `target/aarch64-unknown-linux-gnu/release/libplaydiaemu.a`.
 
-Switch 2 NRO: with `OUNCE_SHARED=1` and `switch2vars.sh` sourced, the
-remaining flags (devkitA64 linker, cortex-a78c, stub archives for the
-libraries libounce does not ship, soname) live in the
-`.libretro-rust-libounce-aarch64` job in `.gitlab-ci.yml`. The same job also
-performs the symbol check and the `elf2nro` conversion.
+Switch 2 NRO: the build is ci-templates' `rust-libounce.yml` (the
+`libretro-build-libounce-aarch64` job in `.gitlab-ci.yml`), in the
+`libretro-build-libounce-devkitpro` image, which has devkitA64, libounce, Rust
+nightly with rust-src and the newlib shim. The `build-switch2` job of
+`.github/workflows/nightly-build.yml` runs the same steps in a readable form.

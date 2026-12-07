@@ -7,14 +7,9 @@
 mod api;
 mod callbacks;
 mod constants;
-#[cfg(any(feature = "libnx", feature = "libounce"))]
+#[cfg(feature = "libnx")]
 mod newlib;
 mod switch_dirent;
-#[cfg(all(
-    feature = "libounce",
-    not(all(target_arch = "aarch64", target_os = "linux"))
-))]
-compile_error!("the libounce feature is only for the Switch 2 build (aarch64-unknown-linux-gnu, see .gitlab-ci.yml)");
 #[cfg(all(
     feature = "libnx",
     not(all(target_arch = "aarch64", target_os = "linux"))

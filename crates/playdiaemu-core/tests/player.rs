@@ -362,24 +362,40 @@ fn b_choices_reach_complete_pictures_without_replaying_the_prompt() {
 }
 
 #[test]
-fn horizontal_choices_use_reference_button_slots() {
-    // Disc slots: Right=B3 (index 2), Left=B4 (index 3).
-    for (buttons, slot) in [
-        (
-            InputButtons {
-                left: true,
-                ..Default::default()
-            },
-            3,
-        ),
-        (
-            InputButtons {
-                right: true,
-                ..Default::default()
-            },
-            2,
-        ),
-    ] {
+fn f2_44_choices_use_all_seven_button_slots() {
+    // The inputs are ordered by the disc's B1 through B7 slots.
+    let buttons_by_slot = [
+        InputButtons {
+            start: true,
+            ..Default::default()
+        },
+        InputButtons {
+            b: true,
+            ..Default::default()
+        },
+        InputButtons {
+            right: true,
+            ..Default::default()
+        },
+        InputButtons {
+            left: true,
+            ..Default::default()
+        },
+        InputButtons {
+            up: true,
+            ..Default::default()
+        },
+        InputButtons {
+            down: true,
+            ..Default::default()
+        },
+        InputButtons {
+            a: true,
+            ..Default::default()
+        },
+    ];
+
+    for (slot, buttons) in buttons_by_slot.into_iter().enumerate() {
         let mut disc = interactive_disc(0x44);
         for index in 0..7 {
             disc.tracks[1].data[2352 + 29 + index * 4] = 4 + index as u8;
@@ -387,10 +403,15 @@ fn horizontal_choices_use_reference_button_slots() {
         let mut player = DiscPlayer::new();
         player.disc = Some(disc);
         player.run_frame();
+        assert!(player.is_waiting_for_input());
         player.set_input(buttons);
         player.run_frame();
-        assert_eq!(player.track_index, 160 + slot * 5 + 3);
-        assert!(!player.is_waiting_for_input());
+        let expected_track_index = 160 + slot as u32 * 5 + 3;
+        assert_eq!(
+            player.track_index, expected_track_index,
+            "input {buttons:?}"
+        );
+        assert!(!player.is_waiting_for_input(), "input {buttons:?}");
     }
 }
 

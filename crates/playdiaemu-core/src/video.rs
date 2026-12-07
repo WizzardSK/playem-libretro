@@ -145,7 +145,7 @@ pub struct VideoDecoder {
     pub params: CodecParams,
     pub last_blocks: usize,
     /// Cache: packet CRC → all complete frames in packet.
-    cache: std::collections::HashMap<u32, Vec<Vec<u8>>>,
+    cache: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
     /// Frames from the current packet not yet presented.
     pending: std::collections::VecDeque<Vec<u8>>,
 }
@@ -172,7 +172,7 @@ impl VideoDecoder {
             last_qtable: [0; 16],
             params: CodecParams::default(),
             last_blocks: 0,
-            cache: std::collections::HashMap::new(),
+            cache: std::collections::BTreeMap::new(),
             pending: std::collections::VecDeque::new(),
         }
     }

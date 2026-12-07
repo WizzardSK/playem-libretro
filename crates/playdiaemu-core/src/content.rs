@@ -17,8 +17,29 @@ pub trait FileSource {
     fn open(&self, path: &Path) -> std::io::Result<Box<dyn ReadSeek>>;
 
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        // Sized up front when the file tells its size: a disc track grown by
+        // read_to_end's doubling held up to twice its size (old and new
+        // buffer) while loading, too much for the memory a console frontend
+        // gets. The size is only a hint: a streaming source (a pipe from an
+        // Android storage provider) cannot seek to its end, and is read to
+        // its end as it comes.
+        let mut file = self.open(path)?;
         let mut data = Vec::new();
-        self.open(path)?.read_to_end(&mut data)?;
+        match file.seek(std::io::SeekFrom::End(0)) {
+            Ok(size) => {
+                file.seek(std::io::SeekFrom::Start(0))?;
+                if let Ok(size) = usize::try_from(size) {
+                    data.try_reserve_exact(size)
+                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, e))?;
+                }
+            }
+            // A failed seek can leave the position unknown.
+            Err(_) => {
+                drop(file);
+                file = self.open(path)?;
+            }
+        }
+        file.read_to_end(&mut data)?;
         Ok(data)
     }
 }
@@ -219,11 +240,13 @@ impl DiscImage {
             return Err(LoadError::Cue("no tracks".into()));
         }
         let total_sectors = tracks.iter().map(|t| t.sectors).sum();
-        let mut crc_src = Vec::new();
+        // The CRC of the tracks one after another, without a copy of the
+        // whole disc.
+        let mut hasher = crc32fast::Hasher::new();
         for t in &tracks {
-            crc_src.extend_from_slice(&t.data);
+            hasher.update(&t.data);
         }
-        let crc = crc32(&crc_src);
+        let crc = hasher.finalize();
         Ok(Self {
             cue_path: Some(cue_path),
             tracks,
@@ -453,7 +476,9 @@ fn read_zip_entry<R: Read + Seek>(
     let mut file = archive
         .by_name(name)
         .map_err(|e| LoadError::Zip(format!("entry {name}: {e}")))?;
-    let mut data = Vec::with_capacity(file.size() as usize);
+    let mut data = Vec::new();
+    data.try_reserve_exact(file.size() as usize)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, e))?;
     file.read_to_end(&mut data)?;
     Ok(data)
 }

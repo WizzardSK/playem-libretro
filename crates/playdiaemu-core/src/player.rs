@@ -405,7 +405,7 @@ impl DiscPlayer {
             0x64 => {
                 // Timed jump with a player override: it moves on by itself
                 // like F2 60, but its seven slots differ (on Aqua Adventure
-                // B1-B6 continue to the next sector and B7 goes back), and the
+                // B1-B6 continue to the next sector and B7, A, goes back), and the
                 // low nibble 4 marks the commands that read the controller
                 // (40/44, 60/64). A button held right then takes its own slot;
                 // nothing held, or an empty slot, takes the default one.
@@ -752,20 +752,25 @@ fn command_address_to_lba(address: &[u8]) -> Option<u32> {
 }
 
 fn choice_slot(buttons: InputButtons) -> Option<usize> {
-    // B1=Start/default, B2=Up, B3=Down, B4=Left, B5=Right, B6=A, B7=B.
+    // B1=Start/default, B2=B, B3=Right, B4=Left, B5=Up, B6=Down, B7=A.
+    // Read off the discs: Mari-nee no Heya says "Push B" over a choice
+    // whose only exit is B2, and its room menu ("choose with B") enters
+    // the room with B2 and moves the cursor right with B3 and back left
+    // with B4; Kero Kero Keroppi's menus pair B3 with B4 and B5 with B6
+    // the same way (an item at an edge has only one of each pair).
     if buttons.start {
         Some(0)
-    } else if buttons.up {
+    } else if buttons.b {
         Some(1)
-    } else if buttons.down {
+    } else if buttons.right {
         Some(2)
     } else if buttons.left {
         Some(3)
-    } else if buttons.right {
+    } else if buttons.up {
         Some(4)
-    } else if buttons.a {
+    } else if buttons.down {
         Some(5)
-    } else if buttons.b {
+    } else if buttons.a {
         Some(6)
     } else {
         None

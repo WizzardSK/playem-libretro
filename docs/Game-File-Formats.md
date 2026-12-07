@@ -66,7 +66,7 @@ known scene jumps and button choices within the stream track: `0x44`/`0x50`
 wait for input (or ~10 s timeout), `0x80` only records a timeout fallback LBA,
 and other command effects remain under investigation.
 
-Button slots for choices: Start, Up, Down, Left, Right, A, B. Selection is
+Button slots for choices: Start, B, Right, Left, Up, Down, A. Selection is
 level-triggered on the held pad state (a button already held when the menu
 opens still counts). On timeout the player seeks to the last `0x80`
 destination when present, otherwise slot 1 (Start/default). Backward scene

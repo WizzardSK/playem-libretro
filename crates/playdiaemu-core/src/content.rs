@@ -33,8 +33,11 @@ pub trait FileSource {
                         .map_err(|e| std::io::Error::new(std::io::ErrorKind::OutOfMemory, e))?;
                 }
             }
-            // Where a failed seek left it is not known: opened again.
-            Err(_) => file = self.open(path)?,
+            // A failed seek can leave the position unknown.
+            Err(_) => {
+                drop(file);
+                file = self.open(path)?;
+            }
         }
         file.read_to_end(&mut data)?;
         Ok(data)

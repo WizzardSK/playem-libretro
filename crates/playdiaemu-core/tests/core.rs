@@ -3,9 +3,11 @@
 use playdiaemu_core::content::{DiscImage, RAW_SECTOR};
 use playdiaemu_core::state::{crc32, decode_state, encode_state, ContentIdentity};
 use playdiaemu_core::{FileSource, ReadSeek};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[test]
 fn disc_size_rejects_odd() {
@@ -137,15 +139,26 @@ fn disc_loads_cue_and_zip_through_a_file_source() {
     assert!(DiscImage::from_path_in(&dir.join("other.cue"), &files).is_err());
 }
 
-/// A source that can be read to its end but not seek to it, like a pipe a
-/// frontend's VFS hands over for streaming content.
-struct StreamingFiles(HashMap<PathBuf, Vec<u8>>);
+/// A sequential source that allows only one open handle at a time.
+struct StreamingFiles {
+    files: HashMap<PathBuf, Vec<u8>>,
+    is_open: Rc<Cell<bool>>,
+}
 
-struct NoEndSeek(std::io::Cursor<Vec<u8>>);
+struct NoEndSeek {
+    data: std::io::Cursor<Vec<u8>>,
+    is_open: Rc<Cell<bool>>,
+}
+
+impl Drop for NoEndSeek {
+    fn drop(&mut self) {
+        self.is_open.set(false);
+    }
+}
 
 impl std::io::Read for NoEndSeek {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf)
+        self.data.read(buf)
     }
 }
 
@@ -153,7 +166,7 @@ impl std::io::Seek for NoEndSeek {
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
         match pos {
             std::io::SeekFrom::End(_) => Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
-            _ => self.0.seek(pos),
+            _ => self.data.seek(pos),
         }
     }
 }
@@ -161,10 +174,16 @@ impl std::io::Seek for NoEndSeek {
 impl FileSource for StreamingFiles {
     fn open(&self, path: &Path) -> std::io::Result<Box<dyn ReadSeek>> {
         let data = self
-            .0
+            .files
             .get(path)
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        Ok(Box::new(NoEndSeek(std::io::Cursor::new(data.clone()))))
+        if self.is_open.replace(true) {
+            return Err(std::io::Error::from(std::io::ErrorKind::ResourceBusy));
+        }
+        Ok(Box::new(NoEndSeek {
+            data: std::io::Cursor::new(data.clone()),
+            is_open: Rc::clone(&self.is_open),
+        }))
     }
 }
 
@@ -174,7 +193,10 @@ fn disc_loads_from_a_source_that_cannot_seek_to_its_end() {
     let raw: Vec<u8> = (0..RAW_SECTOR * 301).map(|i| i as u8).collect();
     let mut files = HashMap::new();
     files.insert(path.to_path_buf(), raw.clone());
-    let files = StreamingFiles(files);
+    let files = StreamingFiles {
+        files,
+        is_open: Rc::default(),
+    };
 
     let d = DiscImage::from_path_in(path, &files).unwrap();
     assert_eq!(d.kind, playdiaemu_core::DiscKind::SingleRaw);

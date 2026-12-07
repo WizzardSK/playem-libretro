@@ -3,14 +3,15 @@
 # Rust has no libounce target, so the core is built for
 # aarch64-unknown-linux-gnu and linked by devkitA64 against libounce's shared
 # specs. That std expects a few glibc functions newlib does not have, or has
-# with other numbers and layouts; they come from the C shim below, compiled
-# and linked into every core, so a core needs no Switch code of its own.
+# with other numbers and layouts; they come from the image's C shim
+# (/opt/libounce/rust/shims/newlib_shim.c, prebuilt as newlib_shim.o), linked
+# into every core, so a core needs no Switch code of its own.
 # A panic aborts: there is no unwinder the glibc std can use.
 #
 # libounce's loader only takes initial-exec TLS ("a relocation is not
 # supported; compile shared libraries with -ftls-model=initial-exec"), and
-# the prebuilt std uses dynamic TLS, so std is rebuilt with the core: nightly
-# with rust-src, -Z tls-model=initial-exec and -Z build-std. The job fails if
+# the prebuilt std uses dynamic TLS, so std is rebuilt with the core: the
+# image's nightly with rust-src, -Z tls-model=initial-exec and -Z build-std. The job fails if
 # a dynamic TLS relocation is left.
 #
 # The core's job:
@@ -49,238 +50,12 @@
       export OUNCE_SHARED=1
       . "$DEVKITPRO/switch2vars.sh"
       shim=$(mktemp -d)
-      cat > "$shim/newlib_shim.c" <<'NEWLIB_SHIM'
-      /* glibc functions Rust's std (aarch64-unknown-linux-gnu) calls, on top of
-         newlib (libounce, libnx): missing there, or there with other numbers and
-         layouts. No headers on purpose: the newlib types are spelled out here. */
-      typedef unsigned long size_t;
-      typedef long ssize_t;
-
-      struct nl_stat { unsigned short dev, ino; unsigned mode; unsigned short nlink, uid, gid, rdev;
-                       long size; long atim[2], mtim[2], ctim[2]; long blksize, blocks, spare[2]; };
-      struct gl_stat64 { unsigned long dev, ino; unsigned mode, nlink, uid, gid; unsigned long rdev, pad1;
-                         long size; int blksize, pad2; long blocks; long atim[2], mtim[2], ctim[2]; int unused[2]; };
-      struct nl_timespec { long tv_sec, tv_nsec; };
-      struct nl_timeval { long tv_sec, tv_usec; };
-      struct nl_dirent { unsigned short d_ino; unsigned char d_type; char d_name[256]; };
-      struct gl_dirent64 { unsigned long d_ino; long d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; };
-      struct iovec_ { void *base; size_t len; };
-
-      extern int *__errno(void);
-      extern int open(const char *, int, ...);
-      extern int stat(const char *, struct nl_stat *);
-      extern int fstat(int, struct nl_stat *);
-      extern int lstat(const char *, struct nl_stat *);
-      extern long lseek(int, long, int);
-      extern int unlink(const char *);
-      extern int rmdir(const char *);
-      extern ssize_t write(int, const void *, size_t);
-      extern ssize_t read(int, void *, size_t);
-      extern void *readdir(void *);
-      extern int nanosleep(const struct nl_timespec *, struct nl_timespec *);
-      extern int gettimeofday(struct nl_timeval *, void *);
-      extern unsigned long svcGetSystemTick(void);
-      extern void *aligned_alloc(size_t, size_t);
-      extern void free(void *);
-      extern int sched_yield(void);
-      extern void abort(void) __attribute__((noreturn));
-      extern void randomGet(void *, size_t);
-
-      #define G_EINTR 4
-      #define G_ENOMEM 12
-      #define G_EINVAL 22
-      #define G_ENOSYS 38
-      #define AT_FDCWD (-100)
-      #define AT_REMOVEDIR 0x200
-      #define SYS_FUTEX 98
-      #define SYS_GETRANDOM 278
-      #define FUTEX_WAKE 1
-      #define MAP_ANONYMOUS 0x20
-      #define MAP_FAILED ((void *)-1)
-      #define TICK_FREQ 19200000UL /* the Switch system tick, every model */
-
-      static int fail(int e) { *__errno() = e; return -1; }
-
-      static int conv_stat(int rc, const struct nl_stat *f, struct gl_stat64 *t)
-      {
-          if (rc == 0) {
-              __builtin_memset(t, 0, sizeof *t);
-              t->dev = f->dev; t->ino = f->ino; t->mode = f->mode; t->nlink = f->nlink;
-              t->uid = f->uid; t->gid = f->gid; t->rdev = f->rdev; t->size = f->size;
-              t->blksize = (int)f->blksize; t->blocks = f->blocks;
-              for (int i = 0; i < 2; i++) { t->atim[i] = f->atim[i]; t->mtim[i] = f->mtim[i]; t->ctim[i] = f->ctim[i]; }
-          }
-          return rc;
-      }
-
-      int *__errno_location(void) { return __errno(); }
-
-      /* variadic in C; on aarch64 Linux a variadic integer travels like a fixed one */
-      int open64(const char *path, int flags, unsigned mode)
-      {
-          int nl = flags & 3; /* access mode: the same numbers */
-          if (flags & 0100) nl |= 0x200;   /* O_CREAT */
-          if (flags & 0200) nl |= 0x800;   /* O_EXCL */
-          if (flags & 01000) nl |= 0x400;  /* O_TRUNC */
-          if (flags & 02000) nl |= 0x8;    /* O_APPEND */
-          return open(path, nl, mode);
-      }
-      int stat64(const char *p, struct gl_stat64 *b) { struct nl_stat s = {0}; return conv_stat(stat(p, &s), &s, b); }
-      int fstat64(int fd, struct gl_stat64 *b) { struct nl_stat s = {0}; return conv_stat(fstat(fd, &s), &s, b); }
-      int lstat64(const char *p, struct gl_stat64 *b) { struct nl_stat s = {0}; return conv_stat(lstat(p, &s), &s, b); }
-      int fstatat64(int dirfd, const char *p, struct gl_stat64 *b, int flags)
-      {
-          (void)flags;
-          return dirfd != AT_FDCWD ? fail(G_ENOSYS) : stat64(p, b);
-      }
-      long lseek64(int fd, long off, int whence) { return lseek(fd, off, whence); }
-
-      /* only anonymous memory (std's thread stack guards); no files are mapped */
-      void *mmap64(void *addr, size_t len, int prot, int flags, int fd, long off)
-      {
-          (void)addr; (void)prot; (void)fd; (void)off;
-          if (!(flags & MAP_ANONYMOUS)) { fail(G_ENOSYS); return MAP_FAILED; }
-          void *p = aligned_alloc(4096, (len + 4095) & ~4095UL);
-          if (!p) return MAP_FAILED;
-          __builtin_memset(p, 0, len);
-          return p;
-      }
-      int munmap(void *addr, size_t len) { (void)len; free(addr); return 0; }
-      int mprotect(void *addr, size_t len, int prot) { (void)addr; (void)len; (void)prot; return 0; }
-
-      /* newlib has aligned_alloc only; std passes power-of-two alignments */
-      int posix_memalign(void **out, size_t align, size_t size)
-      {
-          void *p = aligned_alloc(align, size);
-          if (!p) return G_ENOMEM;
-          *out = p;
-          return 0;
-      }
-
-      unsigned long getauxval(unsigned long kind) { (void)kind; return 0; }
-
-      /* getrandom (HashMap keys) from the console; futex (std's locks) by
-         yielding, which a wait may always do spuriously; statx and the rest
-         unsupported, so std falls back to the plain calls */
-      long syscall(long nr, long a1, long a2)
-      {
-          if (nr == SYS_GETRANDOM) { randomGet((void *)a1, (size_t)a2); return a2; }
-          if (nr == SYS_FUTEX) { if ((a2 & 0x7f) != FUTEX_WAKE) sched_yield(); return 0; }
-          return fail(G_ENOSYS);
-      }
-      ssize_t getrandom(void *buf, size_t len, unsigned flags) { (void)flags; randomGet(buf, len); return (ssize_t)len; }
-      int gettid(void) { return 1; }
-      int statx(int d, const char *p, int f, unsigned m, void *b) { (void)d; (void)p; (void)f; (void)m; (void)b; return fail(G_ENOSYS); }
-
-      /* std decodes glibc's dirent64; newlib's is smaller (16-bit inode, name at
-         offset 3). One entry, valid until the next call, like readdir's own. */
-      static struct gl_dirent64 dirent_buf;
-      void *readdir64(void *dir)
-      {
-          const struct nl_dirent *e = readdir(dir);
-          if (!e) return 0;
-          dirent_buf.d_ino = e->d_ino; dirent_buf.d_off = 0;
-          dirent_buf.d_reclen = sizeof dirent_buf; dirent_buf.d_type = e->d_type;
-          __builtin_memcpy(dirent_buf.d_name, e->d_name, sizeof dirent_buf.d_name);
-          return &dirent_buf;
-      }
-      int dirfd(void *dir) { (void)dir; return fail(G_ENOSYS); }
-      void *fdopendir(int fd) { (void)fd; fail(G_ENOSYS); return 0; }
-      int openat64(int dirfd, const char *p, int flags, unsigned mode)
-      {
-          return dirfd != AT_FDCWD ? fail(G_ENOSYS) : open64(p, flags, mode);
-      }
-      int unlinkat(int dirfd, const char *p, int flags)
-      {
-          if (dirfd != AT_FDCWD) return fail(G_ENOSYS);
-          return (flags & AT_REMOVEDIR) ? rmdir(p) : unlink(p);
-      }
-      ssize_t writev(int fd, const struct iovec_ *iov, int n)
-      {
-          ssize_t total = 0;
-          for (int i = 0; i < n; i++) {
-              ssize_t w = write(fd, iov[i].base, iov[i].len);
-              if (w < 0) return total ? total : -1;
-              total += w;
-              if ((size_t)w < iov[i].len) break;
-          }
-          return total;
-      }
-      ssize_t readv(int fd, const struct iovec_ *iov, int n)
-      {
-          ssize_t total = 0;
-          for (int i = 0; i < n; i++) {
-              ssize_t r = read(fd, iov[i].base, iov[i].len);
-              if (r < 0) return total ? total : -1;
-              total += r;
-              if ((size_t)r < iov[i].len) break;
-          }
-          return total;
-      }
-      void *dlsym(void *h, const char *name) { (void)h; (void)name; return 0; }
-
-      /* std's Instant wants CLOCK_MONOTONIC (newlib: EINVAL, std panics) */
-      int clock_gettime(int clock, struct nl_timespec *tp)
-      {
-          if (!tp) return fail(G_EINVAL);
-          if (clock == 0) {
-              struct nl_timeval tv = {0, 0};
-              if (gettimeofday(&tv, 0)) return -1;
-              tp->tv_sec = tv.tv_sec; tp->tv_nsec = tv.tv_usec * 1000;
-              return 0;
-          }
-          unsigned long t = svcGetSystemTick();
-          tp->tv_sec = (long)(t / TICK_FREQ);
-          tp->tv_nsec = (long)(t % TICK_FREQ * 1000000000UL / TICK_FREQ);
-          return 0;
-      }
-      int clock_nanosleep(int clock, int flags, const struct nl_timespec *req, struct nl_timespec *rem)
-      {
-          (void)clock; (void)flags;
-          return nanosleep(req, rem);
-      }
-      long sysconf(int name)
-      {
-          switch (name) {
-          case 30: return 4096; /* _SC_PAGESIZE */
-          case 84: return 4;    /* _SC_NPROCESSORS_ONLN */
-          case 2: return 100;   /* _SC_CLK_TCK */
-          default: return fail(G_EINVAL);
-          }
-      }
-      int pause(void) { return fail(G_EINTR); }
-      int pthread_setname_np(unsigned long t, const char *n) { (void)t; (void)n; return 0; }
-      int sched_getaffinity(int pid, size_t size, void *mask)
-      {
-          (void)pid;
-          if (mask && size >= 4) *(unsigned *)mask = 0xF;
-          return 0;
-      }
-      int dl_iterate_phdr(void *cb, void *data) { (void)cb; (void)data; return 0; }
-
-      /* no unwinder the glibc std can use: a panic that would unwind aborts */
-      int _Unwind_RaiseException(void *e) { (void)e; abort(); }
-      void _Unwind_Resume(void *e) { (void)e; abort(); }
-      void _Unwind_DeleteException(void *e) { (void)e; }
-      int _Unwind_Backtrace(void *trace, void *data) { (void)trace; (void)data; return 5; } /* _URC_END_OF_STACK */
-      unsigned long _Unwind_GetIP(void *c) { (void)c; return 0; }
-      unsigned long _Unwind_GetIPInfo(void *c, int *before) { (void)c; if (before) *before = 0; return 0; }
-      void *_Unwind_GetLanguageSpecificData(void *c) { (void)c; return 0; }
-      unsigned long _Unwind_GetRegionStart(void *c) { (void)c; return 0; }
-      unsigned long _Unwind_GetDataRelBase(void *c) { (void)c; return 0; }
-      unsigned long _Unwind_GetTextRelBase(void *c) { (void)c; return 0; }
-      void _Unwind_SetGR(void *c, int i, unsigned long v) { (void)c; (void)i; (void)v; }
-      void _Unwind_SetIP(void *c, unsigned long v) { (void)c; (void)v; }
-      unsigned long _Unwind_GetCFA(void *c) { (void)c; return 0; }
-      void *_Unwind_FindEnclosingFunction(void *pc) { (void)pc; return 0; }
-      NEWLIB_SHIM
-      aarch64-none-elf-gcc -O2 -fPIC -fno-builtin -w -c "$shim/newlib_shim.c" -o "$shim/newlib_shim.o"
       # std asks for libgcc_s/libutil/librt/libdl/libpthread, which libounce
       # does not ship as separate libraries: empty archives satisfy the linker
       for lib in gcc_s util rt dl pthread; do
         aarch64-none-elf-ar rc "$shim/lib$lib.a"
       done
-      flags="-C linker=aarch64-none-elf-gcc -C target-cpu=$RUST_TARGET_CPU -Z tls-model=initial-exec -L $shim -C link-arg=$shim/newlib_shim.o"
+      flags="-C linker=aarch64-none-elf-gcc -C target-cpu=$RUST_TARGET_CPU -Z tls-model=initial-exec -L $shim -C link-arg=/opt/libounce/rust/shims/newlib_shim.o"
       for f in $LDFLAGS; do flags="$flags -C link-arg=$f"; done
       flags="$flags -C link-arg=-Wl,-soname,$LIBNAME"
       RUSTFLAGS="$flags" cargo "+$RUST_TOOLCHAIN" build --release --target "$CARGO_TARGET" \

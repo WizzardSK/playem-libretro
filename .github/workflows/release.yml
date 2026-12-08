@@ -393,27 +393,17 @@ jobs:
   build-switch2:
     name: Build (Switch 2, libounce)
     runs-on: ubuntu-latest
-    # The container is devkitPro's Switch image; libounce comes from its own
-    # pacman repository, the same steps as the libounce devkit image. Keep in
-    # sync with the libounce job in .gitlab-ci.yml.
-    container: devkitpro/devkita64:20260219
+    # The libretro buildbot's libounce image: devkitA64, libounce, Rust
+    # nightly with rust-src and the newlib shim for the glibc functions std
+    # expects. The build follows ci-templates' rust-libounce.yml, which the
+    # libounce job in .gitlab-ci.yml uses; keep the two in step.
+    container:
+      image: reallibretroretroarch/libretro-build-libounce-devkitpro:latest
+      options: --user root
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Install Switch 2 toolchain
-        run: |
-          # libounce is built with the newest devkitA64, so update it first.
-          dkp-pacman -Sy --noconfirm devkitA64
-          curl -fsSL https://raw.githubusercontent.com/ouncebrew/ounce-devkit/main/install.sh -o /tmp/ounce-install.sh
-          sh /tmp/ounce-install.sh
-          test -f "$DEVKITPRO/switch2vars.sh"
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-unknown-linux-gnu
 
       - name: Cache Rust artifacts
         uses: swatinem/rust-cache@v2
@@ -423,8 +413,10 @@ jobs:
       - name: Build libretro core
         shell: bash
         run: |
+          set -euo pipefail
           export OUNCE_SHARED=1
           source "$DEVKITPRO/switch2vars.sh"
+          export PATH="$DEVKITPRO/devkitA64/bin:$PATH"
 
           # std asks for libgcc_s/libutil/librt/libdl/libpthread, which
           # libounce does not ship as separate libraries; empty archives
@@ -434,17 +426,24 @@ jobs:
             aarch64-none-elf-ar rc "$stub/lib$lib.a"
           done
 
-          flags="-C linker=aarch64-none-elf-gcc -C target-cpu=cortex-a78c -L $stub"
+          # libounce's loader only takes initial-exec TLS, and the prebuilt
+          # std uses dynamic TLS: std is rebuilt with the core.
+          flags="-C linker=aarch64-none-elf-gcc -C target-cpu=cortex-a78c -Z tls-model=initial-exec -L $stub"
+          flags="$flags -C link-arg=/opt/libounce/rust/shims/newlib_shim.o"
           for f in $LDFLAGS; do flags="$flags -C link-arg=$f"; done
           flags="$flags -C link-arg=-Wl,-soname,playdiaemu_libretro_libounce.nro"
 
-          RUSTFLAGS="$flags" cargo build -p playdiaemu-libretro --release \
-            --target aarch64-unknown-linux-gnu --features libounce
+          RUSTFLAGS="$flags" cargo +nightly build -p playdiaemu-libretro --release \
+            --target aarch64-unknown-linux-gnu -Z build-std=std,panic_abort,panic_unwind
 
-      - name: Verify libounce has every symbol the core needs
+      - name: Verify the core loads on libounce
         shell: bash
         run: |
           elf=target/aarch64-unknown-linux-gnu/release/libplaydiaemu.so
+          if "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -rW "$elf" | grep -E 'TLSDESC|TLS_DTPMOD|TLS_DTPREL'; then
+            echo "dynamic TLS relocations left: libounce only loads initial-exec TLS"
+            exit 1
+          fi
           nm="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm"
           have=$(mktemp)
           for lib in $(find "$DEVKITPRO/libounce" "$DEVKITPRO/portlibs/switch2" \

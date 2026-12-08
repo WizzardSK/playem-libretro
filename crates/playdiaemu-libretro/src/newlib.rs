@@ -1,10 +1,11 @@
-//! Nintendo Switch builds (Switch 1 libnx, Switch 2 libounce): the core is
-//! compiled for `aarch64-unknown-linux-gnu`, whose std expects a few glibc
-//! functions that newlib does not have, or has with other numbers and layouts.
-//! They are provided here on top of libnx / libounce. Only built with the
-//! `libnx` or `libounce` feature.
+//! Nintendo Switch 1 build (libnx): the core is compiled for
+//! `aarch64-unknown-linux-gnu`, whose std expects a few glibc functions that
+//! newlib does not have, or has with other numbers and layouts. They are
+//! provided here on top of libnx. Only built with the `libnx` feature; the
+//! Switch 2 (libounce) build gets the same functions from its build image's
+//! C shim (/opt/libounce/rust/shims/newlib_shim.c).
 //!
-//! Neither image has an unwinder the glibc std can use, so a panic aborts
+//! The image has no unwinder the glibc std can use, so a panic aborts
 //! instead of being caught at the C ABI.
 
 use std::cell::UnsafeCell;
@@ -61,7 +62,7 @@ const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
 /// The Switch system tick counter runs at 19.2 MHz on every model.
 const SWITCH_TICK_FREQ: u64 = 19_200_000;
 
-/// newlib's `struct stat` in libounce (104 bytes).
+/// newlib's `struct stat` on aarch64 (104 bytes).
 #[repr(C)]
 struct NewlibStat {
     dev: u16,

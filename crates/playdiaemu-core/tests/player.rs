@@ -233,12 +233,12 @@ fn f2_64_takes_the_slot_of_a_button_held_right_then() {
     let mut player = DiscPlayer::new();
     player.disc = Some(interactive_disc(0x64));
     player.set_input(InputButtons {
-        up: true,
+        b: true,
         ..Default::default()
     });
     assert_eq!(player.run_frame(), PlayerStop::Ok);
     assert!(!player.is_waiting_for_input());
-    // Up is B2: destinations[1] (S=4 F=4 -> LBA 170), track_index 160.
+    // B is B2: destinations[1] (S=4 F=4 -> LBA 170), track_index 160.
     assert_eq!(player.track_index, 160);
 }
 
@@ -310,12 +310,12 @@ fn b_choices_reach_complete_pictures_without_replaying_the_prompt() {
             f2[18] = 0x09;
             f2[24] = 0xF2;
             f2[25] = 0x44;
-            // Every other slot returns to the title; B (slot 6) advances.
+            // Every other slot returns to the title; B (slot 1) advances.
             for slot in 0..7 {
                 let off = 27 + slot * 4;
                 f2[off..off + 3].copy_from_slice(&[0, 2, 2]);
             }
-            f2[27 + 6 * 4..27 + 6 * 4 + 3].copy_from_slice(&target);
+            f2[27 + 4..27 + 4 + 3].copy_from_slice(&target);
             let tail = &mut f2[24 + 0x23..2072];
             tail.fill(0xFF);
             tail[..picture.len() - 2047].copy_from_slice(&picture[2047..]);
@@ -336,7 +336,7 @@ fn b_choices_reach_complete_pictures_without_replaying_the_prompt() {
         }
         assert_eq!(player.run_frame(), PlayerStop::Ok);
         let title_crc = player.frame_crc();
-        // Slot 6 (B) carries the advance target in this fixture.
+        // Slot 1 (B) carries the advance target in this fixture.
         let b = InputButtons {
             b: true,
             ..Default::default()
@@ -362,24 +362,40 @@ fn b_choices_reach_complete_pictures_without_replaying_the_prompt() {
 }
 
 #[test]
-fn horizontal_choices_use_reference_button_slots() {
-    // Reference slots: Left=B4(3), Right=B5(5→index 4).
-    for (buttons, slot) in [
-        (
-            InputButtons {
-                left: true,
-                ..Default::default()
-            },
-            3,
-        ),
-        (
-            InputButtons {
-                right: true,
-                ..Default::default()
-            },
-            4,
-        ),
-    ] {
+fn f2_44_choices_use_all_seven_button_slots() {
+    // The inputs are ordered by the disc's B1 through B7 slots.
+    let buttons_by_slot = [
+        InputButtons {
+            start: true,
+            ..Default::default()
+        },
+        InputButtons {
+            b: true,
+            ..Default::default()
+        },
+        InputButtons {
+            right: true,
+            ..Default::default()
+        },
+        InputButtons {
+            left: true,
+            ..Default::default()
+        },
+        InputButtons {
+            up: true,
+            ..Default::default()
+        },
+        InputButtons {
+            down: true,
+            ..Default::default()
+        },
+        InputButtons {
+            a: true,
+            ..Default::default()
+        },
+    ];
+
+    for (slot, buttons) in buttons_by_slot.into_iter().enumerate() {
         let mut disc = interactive_disc(0x44);
         for index in 0..7 {
             disc.tracks[1].data[2352 + 29 + index * 4] = 4 + index as u8;
@@ -387,10 +403,15 @@ fn horizontal_choices_use_reference_button_slots() {
         let mut player = DiscPlayer::new();
         player.disc = Some(disc);
         player.run_frame();
+        assert!(player.is_waiting_for_input());
         player.set_input(buttons);
         player.run_frame();
-        assert_eq!(player.track_index, 160 + slot * 5 + 3);
-        assert!(!player.is_waiting_for_input());
+        let expected_track_index = 160 + slot as u32 * 5 + 3;
+        assert_eq!(
+            player.track_index, expected_track_index,
+            "input {buttons:?}"
+        );
+        assert!(!player.is_waiting_for_input(), "input {buttons:?}");
     }
 }
 
@@ -427,7 +448,7 @@ fn choice_held_before_menu_still_selects() {
     player.run_frame();
     assert!(
         !player.is_waiting_for_input(),
-        "held A (slot 5) must select without a new edge"
+        "held A (B7) must select without a new edge"
     );
 }
 
